@@ -120,9 +120,9 @@ not run Windows, so Windows behaviour is not verified on every change.
 | `decision-records` | Glossary, decision records and dated research documents, as tables with calibration, naming systems and roles, never people | DECIDE-1 to DECIDE-6 |
 | `cut-tickets` | One ticket per real work item with acceptance and blockers, no identifiers or names, full links, published only after approval | TICKET-1 to TICKET-6 |
 | `test-first` | Seams agreed first, red before green, expected values from an independent source, mocks at boundaries only, commits gated on exit codes | TEST-1 to TEST-7 |
-| `thin-slices` | One pull request per step, nothing half-done, scope held, staging by path, a go-ahead per commit, push and post, secrets never printed | SLICE-1 to SLICE-8, STAGE-1, PUSH-1, PUSH-2, SECRET-1, SECRET-2, PROD-1, ASK-1 to ASK-3 |
+| `thin-slices` | One pull request per step, nothing half-done, scope held, staging by path, one decision per commit, push and post, secrets never printed, hooks never skipped | SLICE-1 to SLICE-8, STAGE-1, PUSH-1, PUSH-2, SECRET-1 to SECRET-3, PROD-1, ASK-1 to ASK-3, AGENT-1, TRACE-1, TRACE-2, GUARD-1 |
 | `deep-modules` | The vocabulary and moves for deep modules: interface as the test surface, two adapters make a seam, design it twice with consent | DESIGN-1 to DESIGN-5 |
-| `setup-conventions` | One-time repository setup: the rules block, tracker and conventions files, the hook config, and the forge's check (workflow and ruleset, or the GitLab job) as a pull request; the rules block goes in `AGENTS.md` with an `@AGENTS.md` line in `CLAUDE.md` | SETUP-1 to SETUP-3 |
+| `setup-conventions` | One-time repository setup: the rules block, tracker and conventions files, the hook config, and the forge's check (workflow and ruleset, or the GitLab job) as a pull request; the rules block goes in `AGENTS.md` with an `@AGENTS.md` line in `CLAUDE.md` | SETUP-1 to SETUP-3, AGENT-1 |
 | `unattended-runs` | A run nobody watches, in Claude Code or Codex: the launch flags, a finish condition, a spend cap and a branch of its own, refused calls held for a person, and a run report in a file | RUN-1 to RUN-4 |
 | `session-handoff` | Work across sessions and compactions: a progress file and a JSON feature list, a start-up routine, one feature at a time passing on recorded evidence, settled decisions written when settled, lasting knowledge moved to the repository | HANDOFF-1 to HANDOFF-5 |
 
@@ -290,10 +290,10 @@ a default; an absent file means the defaults.
      pull-requests: read
    jobs:
      conventions:
-       uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@v1.0.0
+       uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@v2.1.0
        with:
          strict: false
-         ref: v1.0.0
+         ref: v2.1.0
    ```
 
    Pin `ref` to the same tag as the `uses` line. The optional `voice-paths` input (for example
@@ -317,11 +317,11 @@ a default; an absent file means the defaults.
 Pin the `uses:` line by commit sha, with the tag in a comment for the reader:
 
 ```yaml
-uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@<full commit sha> # v1.0.0
+uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@<full commit sha> # v2.1.0
 ```
 
 A tag can move and a sha cannot; this repository's own workflows pin their actions the same
-way. Release tags carry an SSH signature: `git tag -v v1.0.0` verifies one, with the
+way. Release tags carry an SSH signature: `git tag -v v2.1.0` verifies one, with the
 maintainer's key in `gpg.ssh.allowedSignersFile` (SSH signatures need it; without it git
 cannot say whom the signature belongs to).
 
@@ -447,8 +447,8 @@ Skills by [Anivar Aravind](https://anivar.net):
 | Skill | Covers | Install |
 |---|---|---|
 | [jest-skill](https://github.com/anivar/jest-skill) | Jest 30: mocks, async, timers, snapshots, CI | `npx skills add anivar/jest-skill -g` |
-| [zod-skill](https://github.com/anivar/zod-skill) | Zod v4: schema design, parsing, errors, inference | `npx skills add anivar/zod-skill -g` |
-| [msw-skill](https://github.com/anivar/msw-skill) | MSW 2.0: handlers, responses, GraphQL | `npx skills add anivar/msw-skill -g` |
+| [zod-skill](https://github.com/anivar/zod-skill) | Zod 4 and Zod 3: schema design, parsing, errors, inference, migration | `npx skills add anivar/zod-skill -g` |
+| [msw-skill](https://github.com/anivar/msw-skill) | MSW 3: handlers, responses, GraphQL, WebSocket, v1 to v3 migration | `npx skills add anivar/msw-skill -g` |
 | [developer-docs-framework](https://github.com/anivar/developer-docs-framework) | Diátaxis, made enforceable | `npx skills add anivar/developer-docs-framework -g` |
 | [contributor-codebase-analyzer](https://github.com/anivar/contributor-codebase-analyzer) | reading a codebase and its contributions before touching it | `npx skills add anivar/contributor-codebase-analyzer -g` |
 

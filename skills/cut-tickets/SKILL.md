@@ -14,10 +14,10 @@ compatibility: Any tracker recorded in docs/agents/tracker.md; local markdown ti
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: tickets, issues, planning, vertical-slices, tracker
   derived_from: to-tickets (mattpocock/skills, MIT) for tracer-bullet slicing, the expand-contract sequence, the approval round and the ticket templates; TICKET-3 and TICKET-4 are the author's own
-  rules: TICKET-1 TICKET-2 TICKET-3 TICKET-4 TICKET-5 TICKET-6 ASK-3 SETUP-2 VOICE-1 VOICE-11
+  rules: TICKET-1 PLAN-1 SLICE-1 TICKET-2 TICKET-3 TICKET-4 TICKET-5 TICKET-6 ASK-3 SETUP-2 VOICE-1 VOICE-11
 ---
 
 # Cut tickets
@@ -30,7 +30,7 @@ the tickets whose blockers are done.
 
 | Id | Rule | In practice |
 |---|---|---|
-| TICKET-1 | One ticket per real work item | Never one per checklist step. A vertical slice through schema, API, interface and tests, sized to one working session (one fresh context window for an agent). Any prefactoring goes first. |
+| TICKET-1 | One ticket per real work item | Never one per checklist step. A vertical slice through schema, API, interface and tests, sized to one working session (one fresh context window for an agent). Any prefactoring goes first. A ticket is one or more pull requests of about a hundred lines each (SLICE-1), and fits inside one plan step of at most three days (PLAN-1). |
 | TICKET-2 | Acceptance and blockers | What to build from the user's perspective, acceptance criteria someone else can check, the tickets that block it. Native dependency links where the tracker has them; a "Blocked by" line otherwise. |
 | TICKET-3 | No identifiers, secrets or names | No infrastructure identifiers, secret paths, partner URLs or colleagues' names. Describe the step and point to the internal runbook. The owner is a team or role. |
 | TICKET-4 | Full links | Every reference to another change or ticket is a full link, never a bare number. |

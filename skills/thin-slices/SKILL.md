@@ -13,10 +13,10 @@ compatibility: Any git repository; the hook side needs the agentic-sdlc plugin i
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: implementation, git, pull-requests, staging, secrets, incremental
   derived_from: incremental-implementation (addyosmani/agent-skills, MIT) for the slice cycle and scope discipline; the git, secret and go-ahead rules are the author's own
-  rules: SLICE-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
+  rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
 ---
 
 # Thin slices
@@ -29,12 +29,12 @@ that keep a change small enough to review.
 
 | Id | Rule | In practice |
 |---|---|---|
-| SLICE-1 | One change per step, reviewable in one sitting | One pull request per plan step, with clear acceptance. Around a hundred changed lines reads in one sitting. |
+| SLICE-1 | One change per step, reviewable in one sitting | One pull request per plan step, with clear acceptance. Around a hundred changed lines reads in one sitting. Size is in lines here, sessions for a ticket (TICKET-1) and days for a plan step (PLAN-1): a step holds tickets, a ticket holds pull requests. |
 | SLICE-2 | Nothing half-done reaches the shared branch | A step merges complete, with tests, docs and, where the repository keeps one, its changelog entry, or waits. Incomplete work stays behind a flag or on its branch. |
 | SLICE-3 | Scope discipline | Only what the step requires. Note adjacent cleanups, unused imports, old syntax; leave them for their own step. |
 | SLICE-4 | Verify once per change | Run each check after a change that could affect it. A pass on unchanged code is not repeated. |
 | SLICE-5 | Stage by path and read the index | `git add <path>`; when another session may have touched a file, re-read `git diff <file>` and stage whole files by path, or the hunks with `git apply --cached <patch>`; read `git diff --cached --stat` before committing. Never `git add -A` (STAGE-1, hook deny). |
-| SLICE-6 | A go-ahead per commit, per push, per post | Each is decided on its own, and a decision for one does not extend to the next. In agent mode, the default, the agent decides and the decision record keeps the rule (ASK-1, ASK-2, ASK-3 with AGENT-1). In confirm mode each waits for a person's yes (hook ask). |
+| SLICE-6 | One decision per commit, per push, per post | Each is decided on its own, and a decision for one does not extend to the next. In agent mode, the default, the agent decides and the decision record keeps the rule (ASK-1, ASK-2, ASK-3 with AGENT-1). In confirm mode each waits for a person's yes (hook ask). |
 | SLICE-7 | Auto-merge only where allowed | Armed only where the decider allowed it for that repository and branch. A merge to a release branch is a deliberate human act. |
 | SLICE-8 | Fresh new files, confirmed deletions | Check the path is absent before writing a new file. Check a file is untracked before deleting it, or get the deletion confirmed. |
 | STAGE-1 | Stage by path | Hook: `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, and `git commit -a` are refused. `git add -A src/` passes. |

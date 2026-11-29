@@ -18,7 +18,7 @@ compatibility: Claude Code or Codex with the agentic-sdlc plugin for the guard s
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: long-running, unattended, headless, permissions, checkpoints, hooks
   derived_from: the long-running harness posts on Anthropic's engineering blog for the checkpoint commit, the progress file and the separate judge; the guard behaviour is the author's own
   rules: RUN-1 RUN-2 RUN-3 RUN-4 HANDOFF-1 HANDOFF-3 HANDOFF-4 SLICE-6 ASK-1 ASK-2 ASK-3 AGENT-1 PUSH-1 STAGE-1 GUARD-1 GUARD-2 SECRET-2 SECRET-3 PROD-1
@@ -56,7 +56,11 @@ held calls, then decides (ASK-1, ASK-2 and ASK-3 apply to them as usual).
    container unless the run can push. Agent mode needs no list.
 3. The files the run reads and writes (HANDOFF-1): `.agent/progress.md` and
    `.agent/features.json`, with the finish condition at the top of both.
-4. The finish condition, as something the run's own output can show: "`just check` exits 0 and
+4. In agent mode, the branch ruleset is what keeps the run off the default branch: check it is
+   applied before the launch (`gh ruleset list` shows "main: merged pull requests only, every
+   check passing", imported from `rulesets/main-protected.json`, or
+   the project's protected branches on GitLab). Without it, a plain push to main runs.
+5. The finish condition, as something the run's own output can show: "`just check` exits 0 and
    every entry in `.agent/features.json` has status `passing`". Not "the feature is done".
 
 ## Launch

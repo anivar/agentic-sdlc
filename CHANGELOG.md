@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.1.1 (2026-11-29)
+
+### Changed
+
+- The registry states ASK-1, ASK-2, ASK-3, PUSH-2, TRACE-1 and SLICE-6 per mode: in confirm
+  mode a person answers, in agent mode the call runs and the decision record keeps the rule with
+  AGENT-1. They used to say every call MUST be confirmed, which contradicted AGENT-1. SLICE-6 is
+  titled "One decision per commit, per push, per post".
+- ASK-2 and `unattended-runs` say that a plain push to a protected branch runs in agent mode and
+  only the branch ruleset stops it; `unattended-runs` checks the ruleset before a launch.
+- The rules block in `AGENTS-block.md` lists the production write (PROD-1) and the secret print
+  among the calls agent mode refuses.
+- `setup-conventions` cites AGENT-1, which it owns.
+- TICKET-1, PLAN-1 and SLICE-1 say how their sizes relate: a plan step of up to three days holds
+  tickets of one session, and a ticket holds pull requests of about a hundred lines.
+- The `evidence` and `plain-voice` triggers name phrases, not single words such as "verify",
+  "live", "draft" or "write up", so they no longer load in ordinary status or code work.
+- Every skill's `metadata.version` is the plugin version.
+- The README and the reusable workflow pin v2.1.0, list every rule `thin-slices` owns, and
+  describe zod-skill as Zod 4 and Zod 3 and msw-skill as MSW 3.
+
+### Fixed
+
+- `test-first/references/good-and-bad-tests.md` showed `jest.mock(paymentService)`, which is not
+  valid Jest. The bad example spies with `jest.spyOn(paymentService, "process")`.
+
 ## 2.1.0 (2026-11-28)
 
 ### Added
