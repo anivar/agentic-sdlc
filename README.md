@@ -27,9 +27,10 @@ enforce the rules an agent must not be able to talk its way past:
   change to the guard's configuration and a production write are refused
   ([ADR 0009](docs/adr/0009-agent-mode-never-asks.md)); `"mode": "confirm"` puts a person in
   front of every ask;
-- **native git hooks** (`commit-msg`, `pre-commit`, `pre-push`) that hold the same attribution,
-  secret and protected-branch rules for every other agent and every person, installed with one
-  command or through the pre-commit framework;
+- **native git hooks** (`commit-msg`, `pre-commit`, `pre-push`, and `reference-transaction`,
+  which `--no-verify` does not skip) that hold the same attribution, secret and protected-branch
+  rules for every other agent and every person, installed with one command or through the
+  pre-commit framework;
 - a **reusable GitHub workflow** that fails a pull request whose title, body or commits carry
   attribution, and runs TruffleHog over the pull request's commits;
 - a **ruleset** for the protected branch: merged pull requests only, signatures, linear history,
@@ -78,10 +79,17 @@ uvx --from git+https://github.com/anivar/agentic-sdlc agentic-sdlc hooks install
 ```
 
 This copies the package under `.git/` and writes `commit-msg` (ATTR-1, ATTR-2), `pre-commit`
-(SECRET-1) and `pre-push` (PUSH-1) into the hooks directory; `hooks status` and `hooks uninstall`
-manage them, and an existing hook this tool did not write is left alone unless `--force` is
-passed. Teams on the pre-commit framework add the repository to `.pre-commit-config.yaml`
-instead; [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) lists the three hook ids.
+(SECRET-1), `pre-push` (PUSH-1) and `reference-transaction` into the hooks directory; `hooks
+status` and `hooks uninstall` manage them, and an existing hook this tool did not write is left
+alone unless `--force` is passed. The `reference-transaction` hook (git 2.28 or newer) runs on
+every branch update however git was started, and `--no-verify` does not skip it: before a commit,
+amend, rebase or cherry-pick moves a local branch, it scans the commits that become reachable for
+the first time for attribution (ATTR-1, ATTR-2) and key-shaped literals (SECRET-1, built-in
+patterns only), and aborts the update on a finding. A fetched branch, a reset to it, and a new
+branch at an existing commit land nothing new and pass; an update of more than 200 new commits is
+let through with a notice. Teams on the pre-commit framework add the repository to
+`.pre-commit-config.yaml` instead; [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) lists the
+three hook ids, because the framework has no `reference-transaction` stage.
 
 **The upstream skills.** This set descends from the skills below (see [NOTICE](NOTICE)). Keeping
 both installed gives a prompt about tests or reviews two answers; to keep one set:
@@ -137,12 +145,12 @@ SECRET-3, GUARD-2 and PROD-1, which are refused; a call marked **denied** is sti
 | Rule | What happens | Where |
 |---|---|---|
 | AGENT-1 | in agent mode, the default, any call another rule **asks** about: **runs**, and the decision record keeps that rule beside AGENT-1; a credential read (SECRET-3) or print (SECRET-2), a change to the guard's configuration (GUARD-2), a production write (PROD-1) and a gated command the guard could not analyse: **denied**, recorded with AGENT-1; `"mode": "confirm"` in `.agentic-sdlc.json` or `AGENTIC_SDLC_MODE=confirm` turns it off, and an unknown value or a configuration file the guard cannot read means confirm | hook |
-| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text, sent through the shell or a forge MCP tool: **denied** | hook, before the command, on a forge MCP tool's title, body and message, and again on the message at HEAD after a commit ran; git `commit-msg` hook; CI for pull request title, body and commits |
+| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text, sent through the shell or a forge MCP tool: **denied** | hook, before the command, on a forge MCP tool's title, body and message, and again on the message at HEAD after a commit ran; git `commit-msg` hook, and `reference-transaction` for a commit made with `--no-verify` or by a program; CI for pull request title, body and commits |
 | ATTR-2 | any vendor mention in change text when the repository opts into strict mode: **denied** | hook, git `commit-msg` hook, CI |
 | STAGE-1 | `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, `git commit -a`: **denied**; `git add -A src/` passes | hook |
 | PUSH-1 | a force push to, or deletion of, a protected branch: **denied** | hook, git `pre-push` hook, ruleset |
 | PUSH-2 | a force push of a tag: **asks**, and says that tag-triggered workflows run again | hook |
-| SECRET-1 | a key-shaped literal in the staged changes: **denied** (built-in patterns, plus TruffleHog's detectors when installed, over the added lines only) | hook, git `pre-commit` hook, CI |
+| SECRET-1 | a key-shaped literal in the staged changes: **denied** (built-in patterns, plus TruffleHog's detectors when installed, over the added lines only) | hook, git `pre-commit` hook, git `reference-transaction` hook for a commit made with `--no-verify` or by a program (built-in patterns), CI |
 | ASK-1, ASK-2, ASK-3 | every `git commit`, `git push`, every `gh`/`glab` command that creates or changes something on the forge, and every write through a forge server's MCP tool (`mcp__github__create_pull_request`, `mcp__github__merge_pull_request`): **asks**. A `gh`/`glab` subcommand the verb tables know as neither write nor read asks too ("review it yourself"), as does a forge MCP tool whose name the hook cannot classify, and a weekly CI job diffs the tables against the installed CLIs so a new write verb is caught. The forced prompt is documented for auto mode. In `bypassPermissions` and `dontAsk`, which cannot prompt, the hook returns a blocking error with the reason instead ([ADR 0005](docs/adr/0005-a-blocking-error-where-no-prompt-is-possible.md)); what each mode does is recorded in [`CHANGELOG.md`](CHANGELOG.md) as it is observed | hook |
 | TRACE-1 | a command that mentions a commit, push, bulk add or forge write but cannot be traced to a `git`, `gh` or `glab` call (a variable, an interpreter, an unusual wrapper), or runs one inside a command or process substitution: **asks**. A command made only of `echo`, `printf`, `cat`, `head`, `tail`, `grep`, `rg`, `wc` or `ls` prints or searches the text and passes | hook |
 | TRACE-2 | a command the parser cannot trace at all, when the repository sets `trace.untracked` to ask or deny: **that decision**; a command made only of read-only programs passes | hook |
@@ -217,7 +225,7 @@ are refused with the reason they would have asked with.
 | Modes that cannot prompt (`bypassPermissions`, `dontAsk`) | an `ask` has nowhere to go there | the hook returns a blocking error with the reason in those modes; observed in print mode on 2026-10-10 ([`CHANGELOG.md`](CHANGELOG.md)): the block held for the commit, the secret file and the Read tool in both |
 | The unattended signal | it is an environment variable of the Claude Code process: a background session takes its supervisor's environment, and a repository's committed `.claude/settings.json` `env` block may set it (inferred from the documentation, not tested) | the guard still refuses a commit on a protected branch and every push outside `unattended.push_branches`; committed config can already remove the asks with `confirm.scope: off` |
 | The interactive prompt under `acceptEdits` and auto | the documentation states the auto-mode behaviour; print mode refuses an ask in both ([`CHANGELOG.md`](CHANGELOG.md)) | recorded once observed interactively; `docs/verification.md` is the procedure |
-| A gated command the parser cannot see: a git call inside an interpreter (`python -c`, `node -e`), behind a shell alias or a variable (`$g push`), or a direct API call with `curl` | the parser follows wrappers, substitutions and `cd`, not program semantics | TRACE-1 asks when the text still names the operation, and the pre-check names the inline interpreter shapes; `trace.untracked` at ask or deny closes the hole for everything else the parser cannot trace; `posting.extra_commands` can name `curl`; the CI check and the ruleset are the backstops |
+| A gated command the parser cannot see: a git call inside an interpreter (`python -c`, `node -e`), behind a shell alias or a variable (`$g push`), or a direct API call with `curl` | the parser follows wrappers, substitutions and `cd`, not program semantics | TRACE-1 asks when the text still names the operation, and the pre-check names the inline interpreter shapes; `trace.untracked` at ask or deny closes the hole for everything else the parser cannot trace; `posting.extra_commands` can name `curl`; with the git hooks installed, a commit such a call makes still meets `commit-msg`, `pre-commit` and `reference-transaction`, the last even with `--no-verify`; the CI check and the ruleset are the backstops |
 | Message text built by a substitution (`-m "$(cat m.txt)"`, `--file=<( … )`) | the text does not exist until the command runs | the ask names it; after the commit ran, the hook compares HEAD with the sha recorded before the command and reads the message that landed, so a backdated commit is still reported with the instruction to amend (when nothing was recorded, a 300-second timestamp guess stands in as the weak fallback); the pull request check scans the resulting commits |
 | A credential read or print the parser cannot see: a committed script that reads or prints one, a library that loads `.env` by itself, a path built at run time (`cat "$f"`), a secret that is neither named like one nor shaped like a key, a variable set in a shell profile the hook does not share | SECRET-3 and SECRET-2 match names on the command line, in redirections, substitutions, inline code and uncommitted scripts, and in the file tools, and key shapes in the hook's environment; not what a program does | SECRET-2 in the skills (never print a secret); the agent's sandbox |
 | A change to the guard's own configuration the parser cannot see: a committed script that writes it, a path built at run time, a tool outside the shell and the file tools | GUARD-2 matches file names on the command line, in redirections, inline code and uncommitted scripts, in the file tools and in Codex patches | the pull request review sees the change; CI and the ruleset do not read the local config |

@@ -28,7 +28,8 @@
           "git commit -m \"Fix the parser\"",
           "git commit -m \"Add Claude Code plugin manifest\""
         ]
-      }
+      },
+      "notes": "The git reference-transaction hook repeats this check on every commit a local branch update lands, so a commit made with --no-verify or by a program that runs git is still refused."
     },
     {
       "id": "ATTR-2",
@@ -138,7 +139,8 @@
       "owner": "thin-slices",
       "since": "1.0.0",
       "status": "active",
-      "fix": "Unstage the file, move the value to the environment or a secret store, and generate test keys at runtime."
+      "fix": "Unstage the file, move the value to the environment or a secret store, and generate test keys at runtime.",
+      "notes": "The git reference-transaction hook repeats this check on every commit a local branch update lands, so a commit made with --no-verify or by a program that runs git is still refused."
     },
     {
       "id": "ASK-1",

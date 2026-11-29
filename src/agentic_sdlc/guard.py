@@ -848,3 +848,59 @@ def head_message(cwd: Path) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return result.stdout if result.returncode == 0 else ""
+
+
+# The most commits one ref update is checked for; a larger update (an import, a long rebase) is
+# let through with a notice, because the pull request check scans what reaches the forge.
+LANDED_LIMIT = 200
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+
+
+def _git_out(cwd: Path, *args: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def landed_commits(cwd: Path, updates: list[tuple[str, str, str]]) -> list[str] | None:
+    """The commits a reference transaction is about to make reachable from a local branch for
+    the first time: each new branch tip, minus everything any ref already reaches. A fetched
+    branch, a reset to a remote branch or a new branch at an existing commit adds none. None
+    when there are more than LANDED_LIMIT."""
+    tips = [
+        new
+        for _old, new, ref in updates
+        if ref.startswith("refs/heads/") and HEX_SHA_RE.match(new) and set(new) != {"0"}
+    ]
+    if not tips:
+        return []
+    out = _git_out(cwd, "rev-list", f"--max-count={LANDED_LIMIT + 1}", *tips, "--not", "--all")
+    if out is None:
+        return []
+    shas = out.split()
+    return None if len(shas) > LANDED_LIMIT else shas
+
+
+def landed_findings(
+    cwd: Path, updates: list[tuple[str, str, str]], cfg: config_mod.Config
+) -> tuple[list[str], int | None]:
+    """ATTR-1, ATTR-2 and SECRET-1 over the commits a branch update is about to land, however
+    they were made: --no-verify skips commit-msg and pre-commit, not this check. Returns the
+    findings as lines and the number of commits checked (None when over the limit)."""
+    shas = landed_commits(cwd, updates)
+    if shas is None:
+        return [], None
+    lines: list[str] = []
+    for sha in shas:
+        message = _git_out(cwd, "log", "-1", "--format=%B", sha) or ""
+        for finding in text.attribution_findings(message, cfg):
+            lines.append(f"{finding.rule} {sha[:7]}: {finding.describe()}")
+        if not cfg.scan_staged:
+            continue
+        diff = _git_out(cwd, "show", "--no-merges", "--format=", "--no-color", "-U0", sha) or ""
+        for finding in text.secret_findings(text.added_lines(diff), cfg.extra_secret_patterns):
+            lines.append(
+                f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
+            )
+    return lines, len(shas)
