@@ -14,7 +14,7 @@ compatibility: Any project. Writes docs/plan/PLAN.md unless told another path.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: planning, specification, assumptions, gates, rollout, decisions
   derived_from: spec-driven-development (addyosmani/agent-skills, MIT) for the human review gate between phases and the assumption list; the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0) for comparing the plan with the ask, restated without its text; the template and the decider profile are the author's own
   rules: PLAN-1 TICKET-1 PLAN-2 PLAN-3 PLAN-4 PLAN-5 PLAN-6 PLAN-7 PLAN-8 PLAN-9 PLAN-10 EVID-1 VOICE-2 VOICE-8 VOICE-9 VOICE-13 GRILL-3 REVIEW-7 REVIEW-11

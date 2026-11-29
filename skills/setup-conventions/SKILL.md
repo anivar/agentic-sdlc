@@ -14,7 +14,7 @@ compatibility: Any git repository; GitHub gets the workflow and the ruleset, Git
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: setup, conventions, agents-md, tracker, configuration
   derived_from: setup-matt-pocock-skills (mattpocock/skills, MIT) for the explore-confirm-write shape and the tracker templates; the configuration, workflow and ruleset steps are the author's own
   rules: SETUP-1 SETUP-2 SETUP-3 ASK-1 ASK-2 ASK-3 AGENT-1 DECIDE-5 EVID-8 GUARD-2

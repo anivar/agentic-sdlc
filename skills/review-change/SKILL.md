@@ -15,7 +15,7 @@ compatibility: Any repository on GitHub or GitLab; the mutation check needs a ru
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: code-review, conventional-comments, mutation-testing, pull-request, merge-request
   derived_from: code-review-and-quality (addyosmani/agent-skills, MIT) for the review walk, the dependency section and the mutation probe (invert one condition, run the suite, restore); the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0) for the fresh-context reader, the paraphrase before findings and the answer kinds, restated without its text; the finding format, the mutant count and dead-mutant reading, and the self-review are the author's own
   rules: REVIEW-1 REVIEW-2 REVIEW-3 REVIEW-4 REVIEW-5 REVIEW-6 REVIEW-7 REVIEW-8 REVIEW-9 REVIEW-10 REVIEW-11 REVIEW-12 REVIEW-13 EVID-3 EVID-8 EVID-9 VOICE-9 VOICE-11 PLAN-7 SLICE-1 SECRET-1 SECRET-2

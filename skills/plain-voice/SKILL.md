@@ -13,7 +13,7 @@ compatibility: Any text. The mechanical subset runs as `agentic-sdlc lint-voice`
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: writing, voice, style, change-description, attribution
   derived_from: unslop (cursor/plugins, pstack, MIT), whose catalogue VOICE-3 to VOICE-7 and the sentence-case, straight-quote and no-emoji lines coincide with; VOICE-1, VOICE-2 and VOICE-8 to VOICE-13 are the author's own
   rules: VOICE-1 VOICE-2 VOICE-3 VOICE-4 VOICE-5 VOICE-6 VOICE-7 VOICE-8 VOICE-9 VOICE-10 VOICE-11 VOICE-12 VOICE-13 ATTR-1 ATTR-2 EVID-1 TICKET-3 TICKET-4

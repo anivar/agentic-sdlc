@@ -14,7 +14,7 @@ compatibility: Any tracker recorded in docs/agents/tracker.md; local markdown ti
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: tickets, issues, planning, vertical-slices, tracker
   derived_from: to-tickets (mattpocock/skills, MIT) for tracer-bullet slicing, the expand-contract sequence, the approval round and the ticket templates; TICKET-3 and TICKET-4 are the author's own
   rules: TICKET-1 PLAN-1 SLICE-1 TICKET-2 TICKET-3 TICKET-4 TICKET-5 TICKET-6 ASK-3 SETUP-2 VOICE-1 VOICE-11

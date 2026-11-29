@@ -18,7 +18,7 @@ compatibility: Claude Code or Codex with the agentic-sdlc plugin for the guard s
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: long-running, unattended, headless, permissions, checkpoints, hooks
   derived_from: the long-running harness posts on Anthropic's engineering blog for the checkpoint commit, the progress file and the separate judge; the guard behaviour is the author's own
   rules: RUN-1 RUN-2 RUN-3 RUN-4 HANDOFF-1 HANDOFF-3 HANDOFF-4 SLICE-6 ASK-1 ASK-2 ASK-3 AGENT-1 PUSH-1 STAGE-1 GUARD-1 GUARD-2 SECRET-2 SECRET-3 PROD-1
