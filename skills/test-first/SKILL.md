@@ -12,7 +12,7 @@ compatibility: Any language with a test runner the repository already defines.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: tdd, testing, seams, mocking, integration-tests
   derived_from: tdd (mattpocock/skills, MIT) for the seam-first loop, the pre-agreed seams, the independent source of expected values and the good-and-bad-tests catalogue; the gating, shared-state and repair rules (TEST-5 to TEST-7) are the author's own
   rules: TEST-1 TEST-2 TEST-3 TEST-4 TEST-5 TEST-6 TEST-7 REVIEW-4 DESIGN-2 EVID-5 SLICE-3 SLICE-4

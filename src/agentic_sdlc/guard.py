@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import command as command_mod
 from . import config as config_mod
-from . import registry, text
+from . import record, registry, text
 
 RULE_IDS = (
     "ATTR-1",
@@ -39,6 +39,7 @@ RULE_IDS = (
     "GUARD-2",
     "RUN-1",
     "PROD-1",
+    "REVIEW-13",
 )
 
 # The reason an unattended run gets in place of a prompt nobody would answer (RUN-1). It is read
@@ -309,7 +310,12 @@ def _only_quoting(parsed: command_mod.Parsed, scan: ShellText) -> bool:
     )
 
 
-def decide(command: str, cwd: Path | None = None, cfg: config_mod.Config | None = None) -> Decision:
+def decide(
+    command: str,
+    cwd: Path | None = None,
+    cfg: config_mod.Config | None = None,
+    session: str = "",
+) -> Decision:
     cfg = cfg or config_mod.Config()
     titles = registry.titles()
     fixes = registry.fixes()
@@ -519,6 +525,12 @@ def decide(command: str, cwd: Path | None = None, cfg: config_mod.Config | None 
                 f"{facts.post_reason} is not a subcommand the hook recognizes; review it yourself",
             )
 
+    merges = []
+    for facts in parsed.commands:
+        if facts.pr_act == "merge":
+            number = command_mod.pr_number(facts.pr_target)
+            merges.append((number, "" if number else facts.pr_target))
+    separate_sessions(decision, merges, session, cwd, cfg)
     apply_mode(decision, cfg, titles, fixes)
     if cfg.problems:
         decision.reasons.append("config: " + "; ".join(cfg.problems))
@@ -656,6 +668,49 @@ def decide_files(
                 fixes.get("GUARD-2", ""),
             )
     apply_mode(decision, cfg, titles, fixes)
+    return decision
+
+
+def decide_mcp(
+    tool_name: str,
+    arguments: object,
+    cwd: Path | None = None,
+    cfg: config_mod.Config | None = None,
+    session: str = "",
+) -> Decision:
+    """An MCP tool call. A forge tool that writes asks like the gh or glab verb it stands for
+    (ASK-3), one the hook cannot classify asks too, and the title, body and message it carries
+    are scanned for attribution (ATTR-1, ATTR-2). A read, or a tool of any other server, is
+    allowed with no rule."""
+    cfg = cfg or config_mod.Config()
+    titles = registry.titles()
+    fixes = registry.fixes()
+    decision = Decision()
+    call = command_mod.parse_mcp(tool_name, arguments, cfg.mcp_forge_servers)
+    if call is None or not call.forge or not (call.write or call.unrecognized):
+        return decision
+
+    def add(permission: str, rule: str, reason: str) -> None:
+        decision.add(permission, rule, f"{titles.get(rule, rule)}: {reason}", fixes.get(rule, ""))
+
+    for finding in text.attribution_findings("\n".join(call.texts), cfg):
+        add("deny", finding.rule, f"{finding.name} ({finding.excerpt})")
+    today = datetime.now(timezone.utc).date()
+    quiet = {q["rule"]: q["until"] for q in cfg.quiet_rules if q["until"] >= today}
+    if call.unrecognized:
+        add("ask", "ASK-3", f"{call.name} is not a tool the hook recognizes; review it yourself")
+    elif cfg.confirm_post:
+        if "ASK-3" in quiet:
+            decision.reasons.append(
+                f"ASK-3: suppressed by confirm.quiet_rules until {quiet['ASK-3']}"
+            )
+        else:
+            add("ask", "ASK-3", f"{call.name} publishes or changes something on the forge")
+    if call.merges:
+        separate_sessions(decision, [(call.pr, "")], session, cwd, cfg)
+    apply_mode(decision, cfg, titles, fixes)
+    if cfg.problems:
+        decision.reasons.append("config: " + "; ".join(cfg.problems))
     return decision
 
 
@@ -808,3 +863,113 @@ def head_message(cwd: Path) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return result.stdout if result.returncode == 0 else ""
+
+
+# The most commits one ref update is checked for; a larger update (an import, a long rebase) is
+# let through with a notice, because the pull request check scans what reaches the forge.
+LANDED_LIMIT = 200
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+
+
+def _git_out(cwd: Path, *args: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def landed_commits(cwd: Path, updates: list[tuple[str, str, str]]) -> list[str] | None:
+    """The commits a reference transaction is about to make reachable from a local branch for
+    the first time: each new branch tip, minus everything any ref already reaches. A fetched
+    branch, a reset to a remote branch or a new branch at an existing commit adds none. None
+    when there are more than LANDED_LIMIT."""
+    tips = [
+        new
+        for _old, new, ref in updates
+        if ref.startswith("refs/heads/") and HEX_SHA_RE.match(new) and set(new) != {"0"}
+    ]
+    if not tips:
+        return []
+    out = _git_out(cwd, "rev-list", f"--max-count={LANDED_LIMIT + 1}", *tips, "--not", "--all")
+    if out is None:
+        return []
+    shas = out.split()
+    return None if len(shas) > LANDED_LIMIT else shas
+
+
+def landed_findings(
+    cwd: Path, updates: list[tuple[str, str, str]], cfg: config_mod.Config
+) -> tuple[list[str], int | None]:
+    """ATTR-1, ATTR-2 and SECRET-1 over the commits a branch update is about to land, however
+    they were made: --no-verify skips commit-msg and pre-commit, not this check. Returns the
+    findings as lines and the number of commits checked (None when over the limit)."""
+    shas = landed_commits(cwd, updates)
+    if shas is None:
+        return [], None
+    lines: list[str] = []
+    for sha in shas:
+        message = _git_out(cwd, "log", "-1", "--format=%B", sha) or ""
+        for finding in text.attribution_findings(message, cfg):
+            lines.append(f"{finding.rule} {sha[:7]}: {finding.describe()}")
+        if not cfg.scan_staged:
+            continue
+        diff = _git_out(cwd, "show", "--no-merges", "--format=", "--no-color", "-U0", sha) or ""
+        for finding in text.secret_findings(text.added_lines(diff), cfg.extra_secret_patterns):
+            lines.append(
+                f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
+            )
+    return lines, len(shas)
+
+
+def separate_sessions(
+    decision: Decision,
+    merges: list[tuple[int | None, str]],
+    session: str,
+    cwd: Path | None,
+    cfg: config_mod.Config,
+) -> None:
+    """REVIEW-13: in agent mode, with review.separate_sessions on, a merge is refused unless a
+    session other than the one that opened the request recorded a review of it; when no session
+    here opened it, a session other than the one merging. ``merges`` holds each merge's number
+    and branch (either may be empty; an empty branch means the current one)."""
+    if not (cfg.separate_sessions and cfg.agent_decides and merges):
+        return
+    titles = registry.titles()
+    fixes = registry.fixes()
+
+    def refuse(reason: str) -> None:
+        decision.add(
+            "deny",
+            "REVIEW-13",
+            f"{titles.get('REVIEW-13', 'REVIEW-13')}: {reason}",
+            fixes.get("REVIEW-13", ""),
+        )
+
+    if not session:
+        refuse("the hook got no session id, so it cannot tell who reviewed the change")
+        return
+    acts = record.read_acts(cwd) if cwd is not None else []
+    for pr, branch in merges:
+        if pr is None and not branch and cwd is not None:
+            branch = command_mod.current_branch(cwd) or ""
+        if pr is None:
+            opened = [a for a in acts if a.get("act") == "open" and a.get("branch") == branch]
+            pr = opened[-1].get("pr") if opened and isinstance(opened[-1].get("pr"), int) else None
+        if pr is None:
+            refuse("the merge names no pull request number the record knows; name it by number")
+            continue
+        branches = {a.get("branch") for a in acts if a.get("pr") == pr and a.get("branch")}
+        if branch:
+            branches.add(branch)
+
+        def about(entry: dict, pr: int = pr, branches: set = branches) -> bool:
+            return entry.get("pr") == pr or (
+                entry.get("pr") is None and entry.get("branch") in branches
+            )
+
+        authors = {a.get("session") for a in acts if a.get("act") == "open" and about(a)}
+        reviewers = {a.get("session") for a in acts if a.get("act") == "review" and about(a)}
+        others = reviewers - authors if authors else reviewers - {session}
+        if not others:
+            who = "the session that opened it" if authors else "this session"
+            refuse(f"pull request {pr} has no review recorded from a session other than {who}")

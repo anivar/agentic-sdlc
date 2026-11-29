@@ -140,6 +140,17 @@
         }
       }
     },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "separate_sessions": {
+          "description": "In agent mode, refuse a merge unless the decision record holds a review of that pull request from a session other than the one that opened it, or, when no session opened it here, other than the one merging (REVIEW-13).",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "stage": {
       "type": "object",
       "additionalProperties": false,
@@ -227,6 +238,15 @@
       "properties": {
         "extra_commands": {
           "description": "Additional regular expressions, matched against each simple command, that count as a post and ask for confirmation (ASK-3).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "mcp_servers": {
+          "description": "Regular expressions matched against an MCP server's name, beyond the built-in forge names (github, gitlab, gitea, forgejo, bitbucket, codeberg), whose tools count as forge tools: a write asks (ASK-3) and its title, body and message are scanned for attribution (ATTR-1).",
           "type": "array",
           "items": {
             "type": "string",

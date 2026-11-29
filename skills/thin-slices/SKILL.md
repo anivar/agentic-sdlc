@@ -13,7 +13,7 @@ compatibility: Any git repository; the hook side needs the agentic-sdlc plugin i
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: implementation, git, pull-requests, staging, secrets, incremental
   derived_from: incremental-implementation (addyosmani/agent-skills, MIT) for the slice cycle and scope discipline; the git, secret and go-ahead rules are the author's own
   rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4

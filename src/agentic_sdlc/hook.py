@@ -31,6 +31,10 @@ refuses only the guard's configuration and secret files.
 
 Codex sends a file edit as ``apply_patch`` with the patch in ``tool_input.command``; every
 file the patch names is checked as an edit.
+
+An MCP tool of a forge server (``mcp__github__create_pull_request``) is decided like the gh or
+glab verb it stands for: a write asks (ASK-3, a recorded allow in agent mode) and its title, body
+and message are scanned for attribution (ATTR-1).
 """
 
 from __future__ import annotations
@@ -77,6 +81,21 @@ class Call:
         events with a turn id and accepts only deny from a PreToolUse hook, so an ask from it
         would be dropped; there it is refused instead."""
         return "turn_id" not in self.event
+
+    @property
+    def session(self) -> str:
+        value = self.event.get("session_id")
+        return value if isinstance(value, str) else ""
+
+    @property
+    def note_key(self) -> str:
+        """The key that ties a PreToolUse decision to the PostToolUse event of the same call:
+        the tool call's id, or the hash of what it runs."""
+        use_id = self.event.get("tool_use_id")
+        if isinstance(use_id, str) and use_id:
+            return "id:" + use_id
+        subject = self.command or json.dumps(self.input, sort_keys=True, ensure_ascii=False)
+        return "sha:" + record.command_digest(self.tool + " " + subject)
 
     @property
     def command(self) -> str:
@@ -162,13 +181,19 @@ def main(argv: list[str] | None = None) -> int:
 
 def dispatch(call: Call, argv: list[str]) -> int:
     if "--post" in argv:
-        return after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
+        code = after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
+        if code == 0:
+            tell_agent(call)
+            record_review_acts(call)
+        return code
     if call.tool in FILE_TOOLS:
         return before_file(call)
     if call.tool in PATCH_TOOLS and call.command.strip():
         return before_patch(call)
     if call.tool == "Bash" and call.command.strip():
         return before_bash(call)
+    if call.tool.startswith("mcp__"):
+        return before_mcp(call)
     return 0
 
 
@@ -177,7 +202,7 @@ def before_bash(call: Call) -> int:
     cfg: config_mod.Config | None = None
     try:
         cfg = config_mod.load(call.cwd)
-        decision = guard.decide(call.command, call.cwd, cfg)
+        decision = guard.decide(call.command, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001 - the hook must never crash the session
         report_error(exc)
         if guard.looks_gated(call.command):
@@ -246,6 +271,27 @@ def before_patch(call: Call) -> int:
     return settle(call, cfg, decision, subject=", ".join(paths), kinds=["patch"], ms=0.0)
 
 
+def before_mcp(call: Call) -> int:
+    """An MCP tool call: a forge write asks (ASK-3) and its text is scanned (ATTR-1). When the
+    check fails, a forge tool that may write is refused and every other MCP tool passes."""
+    try:
+        cfg = config_mod.load(call.cwd)
+        decision = guard.decide_mcp(call.tool, call.input, call.cwd, cfg, session=call.session)
+    except Exception as exc:  # noqa: BLE001
+        report_error(exc)
+        parsed = command_mod.parse_mcp(call.tool, call.input)
+        if parsed is not None and parsed.forge and (parsed.write or parsed.unrecognized):
+            return block(
+                f"agentic-sdlc could not check {call.tool} ({exc!r}), so its refusal rules never "
+                "ran and the forge write is refused. Do not retry it: list it as a held call"
+            )
+        return 0
+    if not decision.rules:
+        return 0
+    subject = call.tool + " " + json.dumps(call.input, sort_keys=True, ensure_ascii=False)
+    return settle(call, cfg, decision, subject=subject, kinds=["mcp"], ms=0.0)
+
+
 def refuse_guarded_paths(paths: list[str], exc: Exception) -> int:
     """When the file check fails, a guarded or secret path is refused and the rest pass."""
     hits = [p for p in paths if command_mod.is_guard_config(p) or command_mod.is_secret_file(p)]
@@ -287,7 +333,11 @@ def settle(
                 shadow=cfg.shadow,
             ),
         )
-    if cfg.shadow or decision.permission == "allow":
+    if cfg.shadow:
+        return 0
+    if decision.permission == "allow":
+        if "AGENT-1" in decision.rules and call.takes_ask:
+            record.write_note(call.cwd, call.note_key, decision.rules)
         return 0
     if call.mode in NO_PROMPT_MODES:
         return block(
@@ -308,6 +358,66 @@ def ask(call: Call, reason: str) -> None:
         output("ask", reason)
     else:
         output("deny", reason + "; " + NO_ASK_HELD)
+
+
+def tell_agent(call: Call) -> None:
+    """PostToolUse: when the agent decided this call in place of a person (AGENT-1), say which
+    rule the decision record kept, so the agent can name the decision in its report. Nothing is
+    said for any other call, or to an agent that cannot take the context (Codex)."""
+    if not call.takes_ask:
+        return
+    try:
+        rules = [r for r in record.pop_note(call.cwd, call.note_key) if r != "AGENT-1"]
+    except Exception as exc:  # noqa: BLE001 - a note must never fail the call
+        report_error(exc)
+        return
+    if not rules:
+        return
+    payload = {
+        "hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": (
+                f"agentic-sdlc: {', '.join(rules)} would have asked a person about this call. "
+                "You decided it (AGENT-1), and the decision record keeps it. Name it among "
+                "your decisions when you report."
+            ),
+        }
+    }
+    sys.stdout.write(json.dumps(payload))
+    sys.stdout.flush()
+
+
+def record_review_acts(call: Call) -> None:
+    """PostToolUse, with review.separate_sessions on: remember which session opened or reviewed
+    which pull request, for the merge check (REVIEW-13). The call ran, so the act happened; the
+    number of a request just opened is read from the URL in the tool's output."""
+    try:
+        cfg = config_mod.load(call.cwd)
+        if not cfg.separate_sessions or not call.session:
+            return
+        output_text = json.dumps(call.event.get("tool_response"), ensure_ascii=False)
+        acts: list[tuple[str, int | None, str]] = []
+        if call.tool == "Bash" and call.command.strip():
+            for facts in command_mod.parse(call.command, call.cwd).commands:
+                if facts.pr_act not in ("open", "review"):
+                    continue
+                number = command_mod.pr_number(facts.pr_target)
+                branch = facts.pr_head or ("" if number else facts.pr_target)
+                if facts.pr_act == "open" and number is None:
+                    number = command_mod.pr_number(output_text)
+                if not branch and (facts.pr_act == "open" or number is None):
+                    branch = command_mod.current_branch(facts.workdir or call.cwd) or ""
+                acts.append((facts.pr_act, number, branch))
+        else:
+            mcp = command_mod.parse_mcp(call.tool, call.input, cfg.mcp_forge_servers)
+            if mcp is not None and mcp.forge and mcp.opens:
+                acts.append(("open", mcp.pr or command_mod.pr_number(output_text), mcp.head))
+            elif mcp is not None and mcp.forge and mcp.reviews:
+                acts.append(("review", mcp.pr, ""))
+        for act, number, branch in acts:
+            record.append_act(call.cwd, act, number, branch, call.session)
+    except Exception as exc:  # noqa: BLE001 - remembering an act must never fail the call
+        report_error(exc)
 
 
 def after_bash(call: Call) -> int:

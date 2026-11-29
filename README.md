@@ -20,16 +20,17 @@ enforce the rules an agent must not be able to talk its way past:
 
 - a **hook for Claude Code and Codex** on every shell command that refuses tool attribution, bulk
   staging, hook-bypass flags, force pushes to protected branches and staged secrets, and decides
-  every commit, push and post; the same hook guards credential files and values, the guard's own
+  every commit, push and post, including a post made through a forge's MCP tools; the same hook guards credential files and values, the guard's own
   configuration and database writes that reach production, and checks the commit that just
   landed. In agent mode, the default, nothing asks: the agent answers the commit, push and post
   itself and the decision record keeps the rule (AGENT-1), while a credential read or print, a
   change to the guard's configuration and a production write are refused
   ([ADR 0009](docs/adr/0009-agent-mode-never-asks.md)); `"mode": "confirm"` puts a person in
   front of every ask;
-- **native git hooks** (`commit-msg`, `pre-commit`, `pre-push`) that hold the same attribution,
-  secret and protected-branch rules for every other agent and every person, installed with one
-  command or through the pre-commit framework;
+- **native git hooks** (`commit-msg`, `pre-commit`, `pre-push`, and `reference-transaction`,
+  which `--no-verify` does not skip) that hold the same attribution, secret and protected-branch
+  rules for every other agent and every person, installed with one command or through the
+  pre-commit framework;
 - a **reusable GitHub workflow** that fails a pull request whose title, body or commits carry
   attribution, and runs TruffleHog over the pull request's commits;
 - a **ruleset** for the protected branch: merged pull requests only, signatures, linear history,
@@ -78,10 +79,17 @@ uvx --from git+https://github.com/anivar/agentic-sdlc agentic-sdlc hooks install
 ```
 
 This copies the package under `.git/` and writes `commit-msg` (ATTR-1, ATTR-2), `pre-commit`
-(SECRET-1) and `pre-push` (PUSH-1) into the hooks directory; `hooks status` and `hooks uninstall`
-manage them, and an existing hook this tool did not write is left alone unless `--force` is
-passed. Teams on the pre-commit framework add the repository to `.pre-commit-config.yaml`
-instead; [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) lists the three hook ids.
+(SECRET-1), `pre-push` (PUSH-1) and `reference-transaction` into the hooks directory; `hooks
+status` and `hooks uninstall` manage them, and an existing hook this tool did not write is left
+alone unless `--force` is passed. The `reference-transaction` hook (git 2.28 or newer) runs on
+every branch update however git was started, and `--no-verify` does not skip it: before a commit,
+amend, rebase or cherry-pick moves a local branch, it scans the commits that become reachable for
+the first time for attribution (ATTR-1, ATTR-2) and key-shaped literals (SECRET-1, built-in
+patterns only), and aborts the update on a finding. A fetched branch, a reset to it, and a new
+branch at an existing commit land nothing new and pass; an update of more than 200 new commits is
+let through with a notice. Teams on the pre-commit framework add the repository to
+`.pre-commit-config.yaml` instead; [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml) lists the
+three hook ids, because the framework has no `reference-transaction` stage.
 
 **The upstream skills.** This set descends from the skills below (see [NOTICE](NOTICE)). Keeping
 both installed gives a prompt about tests or reviews two answers; to keep one set:
@@ -114,7 +122,7 @@ not run Windows, so Windows behaviour is not verified on every change.
 |---|---|---|
 | `evidence` | Calibrate every claim: Verified, Measured, Inferred, Planned; verify at the production sha; agent output is a lead; read sources in full; compute a headline number twice; sweep after one defect | EVID-1 to EVID-10 |
 | `plain-voice` | The decision first, current state only, open points left open, misses in the headline, no rhetorical structure, no dashes as punctuation, no tool attribution | VOICE-1 to VOICE-13, ATTR-1, ATTR-2 |
-| `review-change` | Findings on the introducing change at its head sha, one per thread in Conventional Comments, a summary that ends in a decision, a mutation check before trusting a test, an adversarial read of your own work, a fresh-context reader for a plan or design you drafted, one answer per finding | REVIEW-1 to REVIEW-12 |
+| `review-change` | Findings on the introducing change at its head sha, one per thread in Conventional Comments, a summary that ends in a decision, a mutation check before trusting a test, an adversarial read of your own work, a fresh-context reader for a plan or design you drafted, one answer per finding | REVIEW-1 to REVIEW-13 |
 | `plan-project` | One plan file: outcome with measures, decisions as options, assumptions tied to tests, dated steps with done-when, gates, risks, rollout, cut order; compared with the ask before it is shown; the turn ends after the plan | PLAN-1 to PLAN-10 |
 | `grill-plan` | Rounds of numbered questions over the settled frontier, each with a recommended answer; facts looked up, decisions put to the decider | GRILL-1 to GRILL-3 |
 | `decision-records` | Glossary, decision records and dated research documents, as tables with calibration, naming systems and roles, never people | DECIDE-1 to DECIDE-6 |
@@ -137,13 +145,13 @@ SECRET-3, GUARD-2 and PROD-1, which are refused; a call marked **denied** is sti
 | Rule | What happens | Where |
 |---|---|---|
 | AGENT-1 | in agent mode, the default, any call another rule **asks** about: **runs**, and the decision record keeps that rule beside AGENT-1; a credential read (SECRET-3) or print (SECRET-2), a change to the guard's configuration (GUARD-2), a production write (PROD-1) and a gated command the guard could not analyse: **denied**, recorded with AGENT-1; `"mode": "confirm"` in `.agentic-sdlc.json` or `AGENTIC_SDLC_MODE=confirm` turns it off, and an unknown value or a configuration file the guard cannot read means confirm | hook |
-| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text: **denied** | hook, before the command and again on the message at HEAD after a commit ran; git `commit-msg` hook; CI for pull request title, body and commits |
+| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text, sent through the shell or a forge MCP tool: **denied** | hook, before the command, on a forge MCP tool's title, body and message, and again on the message at HEAD after a commit ran; git `commit-msg` hook, and `reference-transaction` for a commit made with `--no-verify` or by a program; CI for pull request title, body and commits |
 | ATTR-2 | any vendor mention in change text when the repository opts into strict mode: **denied** | hook, git `commit-msg` hook, CI |
 | STAGE-1 | `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, `git commit -a`: **denied**; `git add -A src/` passes | hook |
 | PUSH-1 | a force push to, or deletion of, a protected branch: **denied** | hook, git `pre-push` hook, ruleset |
 | PUSH-2 | a force push of a tag: **asks**, and says that tag-triggered workflows run again | hook |
-| SECRET-1 | a key-shaped literal in the staged changes: **denied** (built-in patterns, plus TruffleHog's detectors when installed, over the added lines only) | hook, git `pre-commit` hook, CI |
-| ASK-1, ASK-2, ASK-3 | every `git commit`, `git push`, and every `gh`/`glab` command that creates or changes something on the forge: **asks**. A `gh`/`glab` subcommand the verb tables know as neither write nor read asks too ("review it yourself"), and a weekly CI job diffs the tables against the installed CLIs so a new write verb is caught. The forced prompt is documented for auto mode. In `bypassPermissions` and `dontAsk`, which cannot prompt, the hook returns a blocking error with the reason instead ([ADR 0005](docs/adr/0005-a-blocking-error-where-no-prompt-is-possible.md)); what each mode does is recorded in [`CHANGELOG.md`](CHANGELOG.md) as it is observed | hook |
+| SECRET-1 | a key-shaped literal in the staged changes: **denied** (built-in patterns, plus TruffleHog's detectors when installed, over the added lines only) | hook, git `pre-commit` hook, git `reference-transaction` hook for a commit made with `--no-verify` or by a program (built-in patterns), CI |
+| ASK-1, ASK-2, ASK-3 | every `git commit`, `git push`, every `gh`/`glab` command that creates or changes something on the forge, and every write through a forge server's MCP tool (`mcp__github__create_pull_request`, `mcp__github__merge_pull_request`): **asks**. A `gh`/`glab` subcommand the verb tables know as neither write nor read asks too ("review it yourself"), as does a forge MCP tool whose name the hook cannot classify, and a weekly CI job diffs the tables against the installed CLIs so a new write verb is caught. The forced prompt is documented for auto mode. In `bypassPermissions` and `dontAsk`, which cannot prompt, the hook returns a blocking error with the reason instead ([ADR 0005](docs/adr/0005-a-blocking-error-where-no-prompt-is-possible.md)); what each mode does is recorded in [`CHANGELOG.md`](CHANGELOG.md) as it is observed | hook |
 | TRACE-1 | a command that mentions a commit, push, bulk add or forge write but cannot be traced to a `git`, `gh` or `glab` call (a variable, an interpreter, an unusual wrapper), or runs one inside a command or process substitution: **asks**. A command made only of `echo`, `printf`, `cat`, `head`, `tail`, `grep`, `rg`, `wc` or `ls` prints or searches the text and passes | hook |
 | TRACE-2 | a command the parser cannot trace at all, when the repository sets `trace.untracked` to ask or deny: **that decision**; a command made only of read-only programs passes | hook |
 | GUARD-1 | `--no-verify` or `commit -n`, a `git -c core.hooksPath=…`, `include.path=…` or alias override on the command line, `git config` setting those keys, or git configuration set through the environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`): **denied** | hook |
@@ -151,6 +159,7 @@ SECRET-3, GUARD-2 and PROD-1, which are refused; a call marked **denied** is sti
 | SECRET-3 | reading, grepping, copying, archiving or sending a file that holds credentials by name (`.env` files, private keys, `.netrc`, `.npmrc`, `credentials.json`, PEM and keystore files), through a program's operands, an input redirection, a command substitution, inline interpreter code (`python3 -c`, `node -e`, `ruby -e`), or a script with uncommitted changes that an interpreter runs (`python3 read.py`, `bash fix.sh`); a committed script is not opened: **asks**; **denied** in agent mode | hook, on Bash, Read and Grep |
 | SECRET-2 | printing the whole environment (`env` or `printenv` alone, `export -p`, `declare -p`, `set` alone), or printing a variable whose name marks a credential (`printenv GITLAB_TOKEN`, `echo "$DB_PASSWORD"`) or whose value is shaped like a key: **asks**; **denied** in agent mode. `${#NAME}`, the length, passes | hook, on Bash; the skills for everything else |
 | PROD-1 | a database client (`psql`, `pg_restore`, `mysql`, `mariadb`, `sqlcmd`, `mongosh`, `redis-cli`, `cqlsh`, `clickhouse`) whose target carries a production marker (`prod`, `production`, or `production.markers`) in the command, in a variable the command uses, or in `PGHOST` or `MYSQL_HOST`, and runs a write, or reads its statements from a file, stdin or an interactive session: **asks**; **denied** in agent mode. A read statement passes | hook, on Bash; the skills for every other way to reach production |
+| REVIEW-13 | with `review.separate_sessions` on, in agent mode: a merge (`gh pr merge`, `glab mr merge`, a forge MCP merge tool) before a session other than the one that opened the pull request recorded a review of it (`gh pr review`, `glab mr approve` or `note`, a forge MCP review tool), or that names no number the record knows, or arrives without a session id: **denied** ([ADR 0010](docs/adr/0010-the-author-session-does-not-merge-unreviewed.md)) | hook, opt-in; the record of who opened and reviewed is `.git/agentic-sdlc/reviews.jsonl`, shared by one clone's worktrees |
 | RUN-4 | a command that sets `AGENTIC_SDLC_UNATTENDED` (a leading assignment, `env`, `export`), or `agentic-sdlc run`: **runs**, and the start is recorded; the run it starts follows RUN-1 | hook |
 | RUN-1 | in confirm mode, with `AGENTIC_SDLC_UNATTENDED` set in the environment of the Claude Code process (`.agentic-sdlc.json` cannot set it): no call **asks**. A commit on a branch that is not protected passes; a push passes only to a branch in `unattended.push_branches` that is not protected, with no force, tags, deletion or mirror; every other call that would ask is **denied** with a reason that tells the agent not to retry and to list the call in its run report ([ADR 0007](docs/adr/0007-an-unattended-run-never-waits-on-a-person.md)) | hook, opt-in |
 | VOICE-3 to VOICE-8 | dashes as punctuation, counting framings, closing offers, banned words in the prose a repository names through `voice-paths`: **fails the check** | CI, when `voice-paths` is set |
@@ -165,7 +174,10 @@ a person (AGENT-1) and the start of an unattended run (RUN-4) are always appende
 `.git/agentic-sdlc/decisions.jsonl`; with `record.decisions` on, every decision is. An entry is a hash of the command, the
 decision, the rule ids, the permission mode and the milliseconds, never the command text;
 `record.shadow` records and lets everything through, which is how a team sees what the hook
-would refuse before it refuses anything. `agentic-sdlc log` prints the record.
+would refuse before it refuses anything. `agentic-sdlc log` prints the record. After a call the
+agent decided in place of a person, the hook tells the agent, in one line of context after the
+call, which rule the record kept, so the agent can name the decision in its report; Codex gets no
+such line.
 
 What the guard prints in agent mode, the default:
 
@@ -208,16 +220,16 @@ are refused with the reason they would have asked with.
 
 | Gap | Why | What covers it |
 |---|---|---|
-| Commands outside the Bash tool: MCP tools that post, `!`-prefixed commands typed by the user, other agents | hooks see Bash tool calls only | the git hooks for commits and pushes made any way at all; the CI check for pull request text |
+| Commands outside the Bash tool and the forge MCP tools: `!`-prefixed commands typed by the user, other agents, an MCP server whose name does not name a forge and is not in `posting.mcp_servers` | the hooks see Bash, the file tools and MCP tools; an MCP tool counts as a forge tool by its server's name | the git hooks for commits and pushes made any way at all; the CI check for pull request text |
 | The merge body typed at squash-merge time | the pull request workflow sees title, body and branch commits; the merge body is written after the checks ran | the hook, when the merge runs through the Bash tool with the body inline or in a file that exists; a body built by `$( … )` is not readable before it runs and the hook says so in its ask |
 | Commit-message rules on the forge | GitHub rulesets offer metadata rules on the Enterprise plan only | the required status check from the workflow |
-| A user who sets `disableAllHooks`, or a mod that approves after the hook | the hook is a plugin hook, not a managed one | the CI check; the ruleset |
+| A user who sets `disableAllHooks`, or a mod that approves after the hook | the hook is a plugin hook, not a managed one | `agentic-sdlc export --target claude` in managed settings, for the refusals it can express; the CI check; the ruleset |
 | Codex before a person trusts the hooks | Codex runs a plugin's hooks only after review | the git hooks; the CI check; the ruleset. The install steps include the trust step |
-| A hook that times out under Codex | Codex's hooks documentation says a tool hook is "a useful guardrail, not a complete enforcement boundary" and does not say what a timeout does to the call; the wrapper turns a missing `python3` into exit 2, but a kill happens outside it | the git hooks; the CI check; the ruleset. No live Codex session has been run against the hook yet: `docs/verification.md` has the procedure |
+| A hook that times out under Codex | Codex's hooks documentation says a tool hook is "a useful guardrail, not a complete enforcement boundary" and does not say what a timeout does to the call; the wrapper turns a missing `python3` into exit 2, but a kill happens outside it | `agentic-sdlc export --target codex` for the refusals a prefix rule can express; the git hooks; the CI check; the ruleset. No live Codex session has been run against the hook yet: `docs/verification.md` has the procedure |
 | Modes that cannot prompt (`bypassPermissions`, `dontAsk`) | an `ask` has nowhere to go there | the hook returns a blocking error with the reason in those modes; observed in print mode on 2026-10-10 ([`CHANGELOG.md`](CHANGELOG.md)): the block held for the commit, the secret file and the Read tool in both |
 | The unattended signal | it is an environment variable of the Claude Code process: a background session takes its supervisor's environment, and a repository's committed `.claude/settings.json` `env` block may set it (inferred from the documentation, not tested) | the guard still refuses a commit on a protected branch and every push outside `unattended.push_branches`; committed config can already remove the asks with `confirm.scope: off` |
 | The interactive prompt under `acceptEdits` and auto | the documentation states the auto-mode behaviour; print mode refuses an ask in both ([`CHANGELOG.md`](CHANGELOG.md)) | recorded once observed interactively; `docs/verification.md` is the procedure |
-| A gated command the parser cannot see: a git call inside an interpreter (`python -c`, `node -e`), behind a shell alias or a variable (`$g push`), or a direct API call with `curl` | the parser follows wrappers, substitutions and `cd`, not program semantics | TRACE-1 asks when the text still names the operation, and the pre-check names the inline interpreter shapes; `trace.untracked` at ask or deny closes the hole for everything else the parser cannot trace; `posting.extra_commands` can name `curl`; the CI check and the ruleset are the backstops |
+| A gated command the parser cannot see: a git call inside an interpreter (`python -c`, `node -e`), behind a shell alias or a variable (`$g push`), or a direct API call with `curl` | the parser follows wrappers, substitutions and `cd`, not program semantics | TRACE-1 asks when the text still names the operation, and the pre-check names the inline interpreter shapes; `trace.untracked` at ask or deny closes the hole for everything else the parser cannot trace; `posting.extra_commands` can name `curl`; with the git hooks installed, a commit such a call makes still meets `commit-msg`, `pre-commit` and `reference-transaction`, the last even with `--no-verify`; the CI check and the ruleset are the backstops |
 | Message text built by a substitution (`-m "$(cat m.txt)"`, `--file=<( … )`) | the text does not exist until the command runs | the ask names it; after the commit ran, the hook compares HEAD with the sha recorded before the command and reads the message that landed, so a backdated commit is still reported with the instruction to amend (when nothing was recorded, a 300-second timestamp guess stands in as the weak fallback); the pull request check scans the resulting commits |
 | A credential read or print the parser cannot see: a committed script that reads or prints one, a library that loads `.env` by itself, a path built at run time (`cat "$f"`), a secret that is neither named like one nor shaped like a key, a variable set in a shell profile the hook does not share | SECRET-3 and SECRET-2 match names on the command line, in redirections, substitutions, inline code and uncommitted scripts, and in the file tools, and key shapes in the hook's environment; not what a program does | SECRET-2 in the skills (never print a secret); the agent's sandbox |
 | A change to the guard's own configuration the parser cannot see: a committed script that writes it, a path built at run time, a tool outside the shell and the file tools | GUARD-2 matches file names on the command line, in redirections, inline code and uncommitted scripts, in the file tools and in Codex patches | the pull request review sees the change; CI and the ruleset do not read the local config |
@@ -225,6 +237,28 @@ are refused with the reason they would have asked with.
 | A crash in the hook on the file tools | it carries no `onFailure: block`, by design: a broken guard must not stop every read | a failed check refuses the guard's configuration and secret files and passes the rest; the Bash hook refuses every shell command when it fails; the error shows in the transcript |
 | A bulk stage outside the Bash tool (another agent's manifest, a person at a shell) | STAGE-1 lives in the Claude Code hook only; there is no git hook for staging | code review, said plainly: no server-side mechanism refuses a swept-in file |
 | Attribution patterns dodged with look-alike letters or invisible characters | the patterns match ASCII vendor names and trailer keys | each line is normalized before the scan (NFKD, format characters stripped, confusable Cyrillic and Greek mapped to ASCII), and a footer verb followed by any tool-shaped token fires without a known vendor; a script outside the confusable map still evades, and the git hooks and CI scan the same landed text |
+
+### A second layer in the agent's own policy
+
+`agentic-sdlc export` prints the refusals that hold in every mode in the agent's own permission
+format, for the case where the hook does not run: a user who set `disableAllHooks`, a hook that
+timed out under Codex, a broken install.
+
+```bash
+agentic-sdlc export --target claude   # a permissions block for .claude/settings.json or managed settings
+agentic-sdlc export --target codex    # a .rules file for .codex/rules/ or ~/.codex/rules/
+```
+
+The Claude Code block denies the bulk stages (STAGE-1), the hook-bypass flags (GUARD-1) and the
+force pushes and deletions of each protected branch (PUSH-1), and puts the secret-file reads
+(SECRET-3) and the guard's configuration files (GUARD-2) under `deny` in agent mode or `ask` in
+confirm mode. The Codex file holds `forbidden` prefix rules for the same commands, minus the ones
+the hook refuses only in their exact form (`git add -A` is refused, `git add -A src/` passes, and a
+prefix rule cannot tell them apart). The export writes nothing: the files it belongs in are the
+guard's own configuration, which a person changes. A native rule matches the command's text from
+its start, so it is narrower than the hook (`git push origin main --force` passes it); the tests
+check that every command it names is one the guard refuses, and CI loads the Codex file with
+`codex execpolicy check`.
 
 ## Why no tool attribution
 
@@ -264,10 +298,12 @@ a default; an absent file means the defaults.
 | `confirm.quiet_rules` | `[]`; entries `{rule, until}` silence a named ask rule until a UTC date. A deny rule is a config error, an expired entry warns, and a suppressed ask is noted in the decision reason | the ask rules |
 | `stage.deny_add_all`, `stage.deny_commit_all` | `true` | STAGE-1 |
 | `production.markers`, `production.clients` | `["prod", "production"]`, matched as words (`prod-db`, `$PROD_URL`; not `products`, `nonprod`, `preprod`), and the database clients listed under PROD-1. An empty marker list turns PROD-1 off in the hook; a client without statement flags the hook knows counts as able to write on every call | PROD-1 |
+| `review.separate_sessions` | `false`; `true` refuses an agent-mode merge until a session other than the author's recorded a review of the pull request | REVIEW-13 |
 | `trace.untracked` | `"allow"`; `"ask"` or `"deny"` answers with that decision for a command the parser cannot trace to git, gh or glab; a command made only of read-only programs still passes | TRACE-2 |
 | `unattended.push_branches` | `[]`; glob patterns such as `"agent/*"` for the branches an unattended run may push to. A protected branch never matches. Empty refuses every push | RUN-1 |
 | `secrets.scan_staged`, `secrets.scanner`, `secrets.extra_patterns` | `true`, `"trufflehog"` (or `"none"`), `[]`; the 1.0 key `use_gitleaks` still reads, with a warning | SECRET-1 |
 | `posting.extra_commands` | `[]`; regular expressions that count as a post | ASK-3 |
+| `posting.mcp_servers` | `[]`; regular expressions matched against an MCP server's name, beyond the built-in forge names (`github`, `gitlab`, `gitea`, `forgejo`, `bitbucket`, `codeberg`), whose writes ask and whose text is scanned | ASK-3, ATTR-1 |
 | `record.decisions`, `record.shadow`, `record.path` | `false`, `false`, `<git common dir>/agentic-sdlc/decisions.jsonl`; `AGENTIC_SDLC_RECORD=1` and `AGENTIC_SDLC_SHADOW=1` override for one session; AGENT-1 and RUN-4 decisions are kept whatever `record.decisions` says | the decision record ([ADR 0006](docs/adr/0006-the-decision-record-holds-a-hash-not-the-command.md)); shadow records and lets every command through |
 
 ## Adopting it in a repository
@@ -392,11 +428,11 @@ Each prints the decision, the rule ids and the reason. `--json` prints what the 
 
 ```
 ├── .claude-plugin/        plugin.json, marketplace.json (read by Claude Code and by Codex)
-├── hooks/                 hooks.json: PreToolUse on Bash and the file tools, PostToolUse on Bash;
+├── hooks/                 hooks.json: PreToolUse on Bash, the file tools and MCP tools, PostToolUse on Bash and MCP tools;
 │                          guard.sh, the wrapper that refuses when the hook cannot run
 ├── src/agentic_sdlc/      command.py (parse), guard.py (decide), text.py (patterns),
 │                          config.py, registry.py, record.py, hook.py (adapter), runs.py
-│                          (the run launcher), cli.py
+│                          (the run launcher), native.py (the export), cli.py
 ├── rules/registry.json    every rule, stable ids, mechanism, owner
 ├── schemas/               config and registry JSON Schemas
 ├── skills/<name>/         SKILL.md, references/ and NOTICE per skill; setup-conventions/assets/ holds what it writes

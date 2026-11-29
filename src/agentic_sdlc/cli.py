@@ -37,6 +37,7 @@ if __name__ == "__main__" and str(PACKAGE_DIR) not in sys.path:
 from agentic_sdlc import (  # noqa: E402
     __version__,  # noqa: E402
     guard,
+    native,
     record,
     registry,
     runs,
@@ -174,12 +175,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_check_push)
 
     p = sub.add_parser(
+        "check-landed",
+        help="git reference-transaction hook: refuse attribution and key-shaped literals in the commits a branch update lands, even after --no-verify (reads the ref lines git passes on stdin)",
+    )
+    p.add_argument("--config-dir", default=".", help="repository directory")
+    p.set_defaults(func=cmd_check_landed)
+
+    p = sub.add_parser(
         "hooks", help="install or remove the native git hooks that call these checks"
     )
     p.add_argument("action", choices=["install", "uninstall", "status"])
     p.add_argument("--dir", default=".", help="repository directory")
     p.add_argument("--force", action="store_true", help="replace a hook this tool did not write")
     p.set_defaults(func=cmd_hooks)
+
+    p = sub.add_parser(
+        "export",
+        help="print the registry's refusals as Claude Code permission rules or a Codex .rules file",
+    )
+    p.add_argument("--target", choices=["claude", "codex"], required=True)
+    p.add_argument("--dir", default=".", help="repository whose .agentic-sdlc.json applies")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("log", help="print the decisions the hook recorded for this repository")
     p.add_argument("--dir", default=".", help="repository directory")
@@ -783,7 +799,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
 # native git hooks ---------------------------------------------------------------------------
 
 HOOK_MARK = "# agentic-sdlc hook"
-HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push")
+HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push", "reference-transaction")
 ZERO_SHA = "0" * 40
 
 
@@ -849,6 +865,37 @@ def cmd_check_push(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def cmd_check_landed(args: argparse.Namespace) -> int:
+    """reference-transaction hook, "prepared" state: ATTR-1, ATTR-2 and SECRET-1 over the commits
+    the update makes reachable from a local branch for the first time. A non-zero exit aborts the
+    update, so a commit made with --no-verify, or by any program that runs git, does not land."""
+    where = Path(args.config_dir).resolve()
+    cfg = config_mod.load(where)
+    updates = []
+    for line in sys.stdin.read().splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            updates.append((parts[0], parts[1], parts[2]))
+    findings, checked = guard.landed_findings(where, updates, cfg)
+    if checked is None:
+        print(
+            f"agentic-sdlc: this update lands more than {guard.LANDED_LIMIT} new commits; they "
+            "were not checked here, and the pull request check scans them",
+            file=sys.stderr,
+        )
+        return 0
+    for finding in findings:
+        print(f"agentic-sdlc {finding}", file=sys.stderr)
+    if findings:
+        print(
+            "agentic-sdlc: the branch update was refused, so the commit did not land. Fix the "
+            "message or remove the literal and commit again; the hooks that --no-verify skips "
+            "do not cover this check",
+            file=sys.stderr,
+        )
+    return 1 if findings else 0
+
+
 def installed_package_dir(git_dir: Path) -> Path:
     """Where `hooks install` copies this package so the hooks outlive any cache the CLI ran from."""
     return git_dir / "agentic-sdlc" / "agentic_sdlc"
@@ -860,6 +907,13 @@ def hook_script(name: str, cli: Path) -> str:
         body = f'{call} check-commit-msg "$1" --config-dir "$(git rev-parse --show-toplevel)"'
     elif name == "pre-commit":
         body = f'{call} check-staged --config-dir "$(git rev-parse --show-toplevel)"'
+    elif name == "reference-transaction":
+        # Called for every ref update in three states; only "prepared" can still abort it, so
+        # the other states return before python starts.
+        body = (
+            '[ "$1" = prepared ] || exit 0\n'
+            f'{call} check-landed --config-dir "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"'
+        )
     else:
         body = f'{call} check-push "$@" --config-dir "$(git rev-parse --show-toplevel)"'
     return (
@@ -944,6 +998,14 @@ def cmd_hooks(args: argparse.Namespace) -> int:
 
 
 # log, check-mr, bench ---------------------------------------------------------------------
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    """The refusals in the agent's own policy format, on stdout. It writes nothing: the files it
+    belongs in are the guard's own configuration (GUARD-2), which a person changes."""
+    cfg = config_mod.load(Path(args.dir).resolve())
+    sys.stdout.write(native.render(args.target, cfg))
+    return 0
 
 
 def cmd_log(args: argparse.Namespace) -> int:

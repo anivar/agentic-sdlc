@@ -13,7 +13,7 @@ compatibility: Any plan or design; records decisions through plan-project and de
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: planning, decisions, questions, design-review
   derived_from: grilling and grill-with-docs (mattpocock/skills, MIT) for the design tree and the frontier; the recommended-answer format is the author's own
   rules: GRILL-1 GRILL-2 GRILL-3 PLAN-7 DECIDE-1 EVID-1

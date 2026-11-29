@@ -14,7 +14,7 @@ compatibility: Any repository; the sha and deployment-record rules assume a depl
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: evidence, verification, calibration, provenance, review
   rules: EVID-1 EVID-2 EVID-3 EVID-4 EVID-5 EVID-6 EVID-7 EVID-8 EVID-9 EVID-10 REVIEW-7 TEST-6
 ---

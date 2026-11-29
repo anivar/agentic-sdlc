@@ -1,5 +1,5 @@
 {
-  "description": "Guards git and forge commands run through the shell tool (refuses tool attribution, bulk staging, hook-bypass flags, force-pushes to protected branches and staged secrets), decides or refuses every commit, push and post, refuses, in agent mode, a secret read or print, a change to the guard's own configuration through any tool or the shell, and a database write that reaches production, and checks the commit that just landed. One string command per hook, so Claude Code and Codex run it the same way. Rules and their ids live in rules/registry.json.",
+  "description": "Guards git and forge commands run through the shell tool and forge writes made through MCP tools (refuses tool attribution, bulk staging, hook-bypass flags, force-pushes to protected branches and staged secrets), decides or refuses every commit, push and post, refuses, in agent mode, a secret read or print, a change to the guard's own configuration through any tool or the shell, and a database write that reaches production, and checks the commit that just landed. One string command per hook, so Claude Code and Codex run it the same way. Rules and their ids live in rules/registry.json.",
   "hooks": {
     "PreToolUse": [
       {
@@ -24,6 +24,17 @@
             "statusMessage": "agentic-sdlc: checking the file against the registry"
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
+            "timeout": 10,
+            "statusMessage": "agentic-sdlc: checking the forge tool against the registry"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -35,6 +46,17 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
             "timeout": 10,
             "statusMessage": "agentic-sdlc: checking what the command left behind"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
+            "timeout": 10,
+            "statusMessage": "agentic-sdlc: noting what the record kept"
           }
         ]
       }

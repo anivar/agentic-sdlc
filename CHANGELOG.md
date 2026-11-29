@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.2.0 (2026-11-29)
+
+### Added
+
+- The hook guards forge MCP tools. A PreToolUse matcher on `mcp__.*` sends every MCP tool call
+  to the guard: a write through a forge server's tool (`mcp__github__create_pull_request`,
+  `merge_pull_request`, `add_issue_comment`) asks like the `gh` verb it stands for, a recorded
+  allow in agent mode (ASK-3, AGENT-1); a forge tool whose name the hook cannot classify asks to be
+  reviewed; and the title, body, message and comments it carries are scanned for attribution
+  (ATTR-1, ATTR-2). A forge server is one whose name contains github, gitlab, gitea, forgejo,
+  bitbucket or codeberg; `posting.mcp_servers` adds more. Tools of other servers get no decision.
+- `hooks install` writes a `reference-transaction` git hook (git 2.28 or newer). Before a local
+  branch moves, it scans the commits that become reachable for the first time for attribution
+  (ATTR-1, ATTR-2) and key-shaped literals (SECRET-1, built-in patterns), and aborts the update on
+  a finding. `--no-verify` does not skip it, and it runs however git was started, so a commit made
+  by an interpreter or a script meets it too. `agentic-sdlc check-landed` is the check it runs.
+- After a call the agent decided in place of a person, the PostToolUse hook returns one line of
+  context naming the rule the decision record kept (AGENT-1), on Bash and on MCP tools. This is
+  the context line ADR 0008 parked. Codex gets no line.
+- REVIEW-13 and `review.separate_sessions` (off by default): in agent mode, a merge is refused
+  until a session other than the one that opened the pull request has recorded a review of it.
+  The hook keeps who opened and who reviewed each request in
+  `<git common dir>/agentic-sdlc/reviews.jsonl`. See
+  [ADR 0010](docs/adr/0010-the-author-session-does-not-merge-unreviewed.md).
+- `agentic-sdlc export --target claude|codex` prints the refusals that hold in every mode as a
+  Claude Code permissions block or a Codex `.rules` file, a second layer for when the hook does
+  not run. CI loads the Codex file with `codex execpolicy check`.
+
+### Changed
+
+- `posting` in `.agentic-sdlc.json` reports an unknown key, like the other sections.
+
 ## 2.1.1 (2026-11-29)
 
 ### Changed

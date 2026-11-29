@@ -5,7 +5,7 @@
     {
       "id": "ATTR-1",
       "title": "No tool attribution in change text",
-      "statement": "Commit messages, pull request titles and bodies, merge bodies, issue text and release notes MUST NOT carry any trailer naming an AI tool or its no-reply address (Co-Authored-By, Signed-off-by, Reviewed-by, Assisted-by and the like), any footer saying the text was generated, written or made with a tool, or the robot emoji beside such a footer. The signer is the operator of record for the change. A trailer that names a role rather than a product, such as Operated-by: agent, is not attribution and is permitted.",
+      "statement": "Commit messages, pull request titles and bodies (whether sent through the shell or a forge MCP tool), merge bodies, issue text and release notes MUST NOT carry any trailer naming an AI tool or its no-reply address (Co-Authored-By, Signed-off-by, Reviewed-by, Assisted-by and the like), any footer saying the text was generated, written or made with a tool, or the robot emoji beside such a footer. The signer is the operator of record for the change. A trailer that names a role rather than a product, such as Operated-by: agent, is not attribution and is permitted.",
       "mechanisms": [
         "hook",
         "githook",
@@ -28,7 +28,8 @@
           "git commit -m \"Fix the parser\"",
           "git commit -m \"Add Claude Code plugin manifest\""
         ]
-      }
+      },
+      "notes": "The git reference-transaction hook repeats this check on every commit a local branch update lands, so a commit made with --no-verify or by a program that runs git is still refused."
     },
     {
       "id": "ATTR-2",
@@ -138,7 +139,8 @@
       "owner": "thin-slices",
       "since": "1.0.0",
       "status": "active",
-      "fix": "Unstage the file, move the value to the environment or a secret store, and generate test keys at runtime."
+      "fix": "Unstage the file, move the value to the environment or a secret store, and generate test keys at runtime.",
+      "notes": "The git reference-transaction hook repeats this check on every commit a local branch update lands, so a commit made with --no-verify or by a program that runs git is still refused."
     },
     {
       "id": "ASK-1",
@@ -189,7 +191,7 @@
     {
       "id": "ASK-3",
       "title": "A post waits for a go-ahead",
-      "statement": "In confirm mode, every command that creates or changes something on a forge (a pull request, review, comment, issue, release, label, repository setting or an API write) MUST be confirmed by the user before it runs, unless the repository sets confirm.post to false, and a draft is shown in the conversation first. In agent mode, the default, the post runs and the decision record keeps ASK-3 with AGENT-1.",
+      "statement": "In confirm mode, every command that creates or changes something on a forge (a pull request, review, comment, issue, release, label, repository setting or an API write), through the shell or through a forge server's MCP tool, MUST be confirmed by the user before it runs, unless the repository sets confirm.post to false, and a draft is shown in the conversation first. In agent mode, the default, the post runs and the decision record keeps ASK-3 with AGENT-1.",
       "mechanisms": [
         "hook",
         "skill"
@@ -215,7 +217,8 @@
           "glab mr view 4",
           "gh browse"
         ]
-      }
+      },
+      "notes": "An MCP tool counts when its server's name names a forge (github, gitlab, gitea, forgejo, bitbucket, codeberg) or matches posting.mcp_servers; its verb is read from the tool's name, and a forge tool the hook cannot classify asks too."
     },
     {
       "id": "VOICE-1",
@@ -617,6 +620,21 @@
       "since": "1.2.0",
       "status": "active",
       "notes": "The answer kinds and the settled-finding rules follow egm-resolve and egm-review-loop in the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0), restated; no text is copied."
+    },
+    {
+      "id": "REVIEW-13",
+      "title": "The author's session does not merge its own change unreviewed",
+      "statement": "In agent mode, when the repository sets review.separate_sessions to true, a merge of a pull or merge request (gh pr merge, glab mr merge, or a forge MCP merge tool) MUST be refused unless the record holds a review of that request (gh pr review, glab mr approve or note, or a forge MCP review tool) from a session other than the one that opened it, or, when no session in this repository opened it, from a session other than the one merging. A merge whose request the hook cannot identify by number, or that arrives without a session id, MUST be refused.",
+      "mechanisms": [
+        "hook",
+        "skill"
+      ],
+      "decision": "deny",
+      "owner": "review-change",
+      "since": "2.2.0",
+      "status": "active",
+      "fix": "Ask a fresh session to review the pull request (gh pr review <n> --comment), then merge; or a person merges it on the forge.",
+      "notes": "The record of who opened and reviewed which request is .git/agentic-sdlc/reviews.jsonl, shared by the worktrees of one clone; sessions on other machines do not see it. Off by default. See docs/adr/0010-the-author-session-does-not-merge-unreviewed.md."
     },
     {
       "id": "PLAN-1",
@@ -1493,7 +1511,7 @@
       "since": "2.0.0",
       "status": "active",
       "fix": "Nothing to fix for a call that ran: the decision record shows which rule would have asked. For a refused secret read or print, guard edit or production write, a person does it, or starts a session with AGENTIC_SDLC_MODE=confirm to be asked.",
-      "notes": "The rule examples elsewhere in this registry state what each rule decides in confirm mode; agent mode then turns each ask into a recorded allow.",
+      "notes": "The rule examples elsewhere in this registry state what each rule decides in confirm mode; agent mode then turns each ask into a recorded allow. After an allowed call that AGENT-1 recorded, the hook adds one line of context after the call naming the rule the record kept, so the agent can report the decision.",
       "examples_agent": {
         "allow": [
           "git commit -m \"Add the parser\"",

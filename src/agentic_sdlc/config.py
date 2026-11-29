@@ -148,6 +148,8 @@ class Config:
     scanner: str = "trufflehog"
     extra_secret_patterns: list[str] = field(default_factory=list)
     extra_posting_commands: list[str] = field(default_factory=list)
+    mcp_forge_servers: list[str] = field(default_factory=list)
+    separate_sessions: bool = False
     record_decisions: bool = False
     record_shadow: bool = False
     record_path: str = ""
@@ -225,6 +227,7 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
         "secrets",
         "posting",
         "production",
+        "review",
         "record",
         "trace",
         "unattended",
@@ -377,16 +380,45 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
     else:
         problems.append("unattended must be an object")
 
+    review = data.get("review") or {}
+    if isinstance(review, dict):
+        for key in review:
+            if key != "separate_sessions":
+                problems.append(f"unknown key review.{key}")
+        separate = review.get("separate_sessions", False)
+        if isinstance(separate, bool):
+            cfg.separate_sessions = separate
+        else:
+            problems.append("review.separate_sessions must be true or false")
+    else:
+        problems.append("review must be an object")
+
     posting = data.get("posting") or {}
     if isinstance(posting, dict):
+        for key in posting:
+            if key not in ("extra_commands", "mcp_servers"):
+                problems.append(f"unknown key posting.{key}")
         extra = posting.get("extra_commands", [])
         if _is_str_list(extra):
             cfg.extra_posting_commands = list(extra)
         else:
             problems.append("posting.extra_commands must be an array of strings")
+        servers = posting.get("mcp_servers", [])
+        if _is_str_list(servers) and all(_compiles(p) for p in servers):
+            cfg.mcp_forge_servers = [p for p in servers if p.strip()]
+        else:
+            problems.append("posting.mcp_servers must be an array of regular expressions")
     else:
         problems.append("posting must be an object")
     return cfg
+
+
+def _compiles(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
 
 
 def _quiet_rule(entry: Any, problems: list[str]) -> dict[str, Any] | None:

@@ -13,7 +13,7 @@ compatibility: Any repository. Defaults to GLOSSARY.md at the root and docs/adr/
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: adr, glossary, domain-model, research, documentation
   derived_from: domain-modeling and the domain conventions of setup-matt-pocock-skills (mattpocock/skills, MIT) for the glossary and ADR formats, the lazy-creation rule, the design-session habits and the conflict callout; the calibration, naming and research-document rules are the author's own
   rules: DECIDE-1 DECIDE-2 DECIDE-3 DECIDE-4 DECIDE-5 DECIDE-6 EVID-1 EVID-3 EVID-4 EVID-5 EVID-10 PLAN-4 VOICE-2 VOICE-12

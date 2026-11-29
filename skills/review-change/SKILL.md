@@ -15,10 +15,10 @@ compatibility: Any repository on GitHub or GitLab; the mutation check needs a ru
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.1.1
+  version: 2.2.0
   tags: code-review, conventional-comments, mutation-testing, pull-request, merge-request
   derived_from: code-review-and-quality (addyosmani/agent-skills, MIT) for the review walk, the dependency section and the mutation probe (invert one condition, run the suite, restore); the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0) for the fresh-context reader, the paraphrase before findings and the answer kinds, restated without its text; the finding format, the mutant count and dead-mutant reading, and the self-review are the author's own
-  rules: REVIEW-1 REVIEW-2 REVIEW-3 REVIEW-4 REVIEW-5 REVIEW-6 REVIEW-7 REVIEW-8 REVIEW-9 REVIEW-10 REVIEW-11 REVIEW-12 EVID-3 EVID-8 EVID-9 VOICE-9 VOICE-11 PLAN-7 SLICE-1 SECRET-1 SECRET-2
+  rules: REVIEW-1 REVIEW-2 REVIEW-3 REVIEW-4 REVIEW-5 REVIEW-6 REVIEW-7 REVIEW-8 REVIEW-9 REVIEW-10 REVIEW-11 REVIEW-12 REVIEW-13 EVID-3 EVID-8 EVID-9 VOICE-9 VOICE-11 PLAN-7 SLICE-1 SECRET-1 SECRET-2
 ---
 
 # Review a change
@@ -42,6 +42,7 @@ and a decision. Everything else is noise.
 | REVIEW-10 | Test and infrastructure work leaves shipped code alone | No change to shipped code without an explicit ask. Negative-test probes run in a worktree or a temporary repository. |
 | REVIEW-11 | A fresh reader reviews a draft | Before a plan or design you drafted goes to the decider for approval, one subagent reads it with the document, the ask and the repository, and nothing else from your conversation. It paraphrases before it finds. More readers need the decider's yes. With no subagent, or after two failures, say "self-review only". Procedure below and in `references/fresh-reader.md`. |
 | REVIEW-12 | Every finding gets one answer | Fixed, accepted with the change proposed, refuted with evidence the reviewer could have read, given to the decider, or (a nitpick, a cosmetic bot suggestion) declined in one line. Never refute a comprehension gap, never change a label or decoration. The decider sees every answer; a refutation stands only when the decider does not overrule it. A fixed finding raised again re-opens. A reviewer that returned nothing did not run. Format in `references/finding-format.md`. |
+| REVIEW-13 | The author's session does not merge its own change unreviewed | With `review.separate_sessions` on, in agent mode, a merge is refused until a session other than the one that opened the pull request recorded a review of it (`gh pr review`, `glab mr approve` or `note`, or a forge MCP review tool). Hand the review to a fresh session; a person can merge it on the forge. |
 
 ## The walk
 
