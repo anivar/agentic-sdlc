@@ -1496,7 +1496,7 @@
       "since": "2.0.0",
       "status": "active",
       "fix": "Nothing to fix for a call that ran: the decision record shows which rule would have asked. For a refused secret read or print, guard edit or production write, a person does it, or starts a session with AGENTIC_SDLC_MODE=confirm to be asked.",
-      "notes": "The rule examples elsewhere in this registry state what each rule decides in confirm mode; agent mode then turns each ask into a recorded allow.",
+      "notes": "The rule examples elsewhere in this registry state what each rule decides in confirm mode; agent mode then turns each ask into a recorded allow. After an allowed call that AGENT-1 recorded, the hook adds one line of context after the call naming the rule the record kept, so the agent can report the decision.",
       "examples_agent": {
         "allow": [
           "git commit -m \"Add the parser\"",

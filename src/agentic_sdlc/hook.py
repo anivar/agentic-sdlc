@@ -83,6 +83,16 @@ class Call:
         return "turn_id" not in self.event
 
     @property
+    def note_key(self) -> str:
+        """The key that ties a PreToolUse decision to the PostToolUse event of the same call:
+        the tool call's id, or the hash of what it runs."""
+        use_id = self.event.get("tool_use_id")
+        if isinstance(use_id, str) and use_id:
+            return "id:" + use_id
+        subject = self.command or json.dumps(self.input, sort_keys=True, ensure_ascii=False)
+        return "sha:" + record.command_digest(self.tool + " " + subject)
+
+    @property
     def command(self) -> str:
         value = self.input.get("command")
         return value if isinstance(value, str) else ""
@@ -166,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def dispatch(call: Call, argv: list[str]) -> int:
     if "--post" in argv:
-        return after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
+        code = after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
+        if code == 0:
+            tell_agent(call)
+        return code
     if call.tool in FILE_TOOLS:
         return before_file(call)
     if call.tool in PATCH_TOOLS and call.command.strip():
@@ -314,7 +327,11 @@ def settle(
                 shadow=cfg.shadow,
             ),
         )
-    if cfg.shadow or decision.permission == "allow":
+    if cfg.shadow:
+        return 0
+    if decision.permission == "allow":
+        if "AGENT-1" in decision.rules and call.takes_ask:
+            record.write_note(call.cwd, call.note_key, decision.rules)
         return 0
     if call.mode in NO_PROMPT_MODES:
         return block(
@@ -335,6 +352,33 @@ def ask(call: Call, reason: str) -> None:
         output("ask", reason)
     else:
         output("deny", reason + "; " + NO_ASK_HELD)
+
+
+def tell_agent(call: Call) -> None:
+    """PostToolUse: when the agent decided this call in place of a person (AGENT-1), say which
+    rule the decision record kept, so the agent can name the decision in its report. Nothing is
+    said for any other call, or to an agent that cannot take the context (Codex)."""
+    if not call.takes_ask:
+        return
+    try:
+        rules = [r for r in record.pop_note(call.cwd, call.note_key) if r != "AGENT-1"]
+    except Exception as exc:  # noqa: BLE001 - a note must never fail the call
+        report_error(exc)
+        return
+    if not rules:
+        return
+    payload = {
+        "hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": (
+                f"agentic-sdlc: {', '.join(rules)} would have asked a person about this call. "
+                "You decided it (AGENT-1), and the decision record keeps it. Name it among "
+                "your decisions when you report."
+            ),
+        }
+    }
+    sys.stdout.write(json.dumps(payload))
+    sys.stdout.flush()
 
 
 def after_bash(call: Call) -> int:

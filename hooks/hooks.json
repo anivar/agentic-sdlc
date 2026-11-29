@@ -48,6 +48,17 @@
             "statusMessage": "agentic-sdlc: checking what the command left behind"
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
+            "timeout": 10,
+            "statusMessage": "agentic-sdlc: noting what the record kept"
+          }
+        ]
       }
     ]
   }

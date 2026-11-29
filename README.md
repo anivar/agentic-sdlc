@@ -173,7 +173,10 @@ a person (AGENT-1) and the start of an unattended run (RUN-4) are always appende
 `.git/agentic-sdlc/decisions.jsonl`; with `record.decisions` on, every decision is. An entry is a hash of the command, the
 decision, the rule ids, the permission mode and the milliseconds, never the command text;
 `record.shadow` records and lets everything through, which is how a team sees what the hook
-would refuse before it refuses anything. `agentic-sdlc log` prints the record.
+would refuse before it refuses anything. `agentic-sdlc log` prints the record. After a call the
+agent decided in place of a person, the hook tells the agent, in one line of context after the
+call, which rule the record kept, so the agent can name the decision in its report; Codex gets no
+such line.
 
 What the guard prints in agent mode, the default:
 
@@ -401,7 +404,7 @@ Each prints the decision, the rule ids and the reason. `--json` prints what the 
 
 ```
 ├── .claude-plugin/        plugin.json, marketplace.json (read by Claude Code and by Codex)
-├── hooks/                 hooks.json: PreToolUse on Bash, the file tools and MCP tools, PostToolUse on Bash;
+├── hooks/                 hooks.json: PreToolUse on Bash, the file tools and MCP tools, PostToolUse on Bash and MCP tools;
 │                          guard.sh, the wrapper that refuses when the hook cannot run
 ├── src/agentic_sdlc/      command.py (parse), guard.py (decide), text.py (patterns),
 │                          config.py, registry.py, record.py, hook.py (adapter), runs.py
