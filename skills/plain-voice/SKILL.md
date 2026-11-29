@@ -5,14 +5,15 @@ description: >
   declaratives, current state only, open points left open, misses in the headline, no rhetorical
   structure, no dashes as punctuation, no banned words, no tool attribution anywhere. Applies to
   messages, documents, change descriptions, review summaries and drafts in someone else's name.
-  Triggers on: "draft", "write up", "humanise", "rewrite this", "tone", "voice", "summarise for",
-  a message about to be posted, a commit or pull request description, a document for a team.
+  Triggers on: "draft a message", "draft a reply", "write up the decision", "humanise",
+  "rewrite this", "fix the tone", "summarise for", a message about to be posted, a commit or pull
+  request description, a document for a team. Not for code, configuration or test files.
 license: MIT
 compatibility: Any text. The mechanical subset runs as `agentic-sdlc lint-voice`.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: writing, voice, style, change-description, attribution
   derived_from: unslop (cursor/plugins, pstack, MIT), whose catalogue VOICE-3 to VOICE-7 and the sentence-case, straight-quote and no-emoji lines coincide with; VOICE-1, VOICE-2 and VOICE-8 to VOICE-13 are the author's own
   rules: VOICE-1 VOICE-2 VOICE-3 VOICE-4 VOICE-5 VOICE-6 VOICE-7 VOICE-8 VOICE-9 VOICE-10 VOICE-11 VOICE-12 VOICE-13 ATTR-1 ATTR-2 EVID-1 TICKET-3 TICKET-4

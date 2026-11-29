@@ -13,7 +13,7 @@ conventions:
   before_script:
     - pip install --quiet uv
   script:
-    - uvx --from git+https://github.com/anivar/agentic-sdlc@v1.0.0 agentic-sdlc check-mr --config-dir .
+    - uvx --from git+https://github.com/anivar/agentic-sdlc@v2.1.0 agentic-sdlc check-mr --config-dir .
     # add --strict to refuse any vendor mention, --require-signoff for a Signed-off-by on every commit
 
 secrets:

@@ -5,15 +5,16 @@ description: >
   Inferred or Planned, verify behaviour at the production sha, treat agent and bot output as a
   lead rather than evidence, read sources in full, compute a headline number twice, sweep every
   surface after one defect, and record what a source taught in a dated document.
-  Triggers on: "verify", "is this true", "check the source", "what is the evidence", "at which sha",
-  "production data", "sweep", a number about to be reported, a finding about to be filed, a summary
-  or digest offered in place of a source, "confirmed", "resolved", "live", "100%", "on track".
+  Triggers on: "is this true", "check the source", "what is the evidence", "at which sha",
+  "verify the claim", "sweep for the same bug", production data about to be cited, a number about
+  to be reported, a finding about to be filed, a summary or digest offered in place of a source,
+  and a status about to be reported as "confirmed", "resolved", "live", "100%" or "on track".
 license: MIT
 compatibility: Any repository; the sha and deployment-record rules assume a deployed artifact exists.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: evidence, verification, calibration, provenance, review
   rules: EVID-1 EVID-2 EVID-3 EVID-4 EVID-5 EVID-6 EVID-7 EVID-8 EVID-9 EVID-10 REVIEW-7 TEST-6
 ---

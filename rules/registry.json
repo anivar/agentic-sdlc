@@ -107,7 +107,7 @@
     {
       "id": "PUSH-2",
       "title": "Moving a tag is confirmed and explained",
-      "statement": "A force push of a tag MUST be confirmed by the user, and the reason shown MUST say that every workflow triggered on tag pushes runs again at that tag.",
+      "statement": "In confirm mode, a force push of a tag MUST be confirmed by the user, and the reason shown MUST say that every workflow triggered on tag pushes runs again at that tag. In agent mode, the default, the push runs and the decision record keeps PUSH-2 with AGENT-1.",
       "mechanisms": [
         "hook",
         "skill"
@@ -143,7 +143,7 @@
     {
       "id": "ASK-1",
       "title": "A commit waits for a go-ahead",
-      "statement": "Every git commit an agent issues, including --amend, MUST be confirmed by the user before it runs, unless the repository sets confirm.commit to false.",
+      "statement": "In confirm mode, every git commit an agent issues, including --amend, MUST be confirmed by the user before it runs, unless the repository sets confirm.commit to false. In agent mode, the default, the commit runs and the decision record keeps ASK-1 with AGENT-1.",
       "mechanisms": [
         "hook",
         "skill"
@@ -166,7 +166,7 @@
     {
       "id": "ASK-2",
       "title": "A push waits for a go-ahead",
-      "statement": "Every git push an agent issues MUST be confirmed by the user before it runs, unless the repository sets confirm.push to false.",
+      "statement": "In confirm mode, every git push an agent issues MUST be confirmed by the user before it runs, unless the repository sets confirm.push to false. In agent mode, the default, the push runs and the decision record keeps ASK-2 with AGENT-1, a push to main included: PUSH-1 refuses only a force push, so a plain push to a protected branch is stopped by the branch ruleset (rulesets/main-protected.json), not by the guard.",
       "mechanisms": [
         "hook",
         "skill"
@@ -189,7 +189,7 @@
     {
       "id": "ASK-3",
       "title": "A post waits for a go-ahead",
-      "statement": "Every command that creates or changes something on a forge (a pull request, review, comment, issue, release, label, repository setting or an API write) MUST be confirmed by the user before it runs, unless the repository sets confirm.post to false. A draft is shown in the conversation first.",
+      "statement": "In confirm mode, every command that creates or changes something on a forge (a pull request, review, comment, issue, release, label, repository setting or an API write) MUST be confirmed by the user before it runs, unless the repository sets confirm.post to false, and a draft is shown in the conversation first. In agent mode, the default, the post runs and the decision record keeps ASK-3 with AGENT-1.",
       "mechanisms": [
         "hook",
         "skill"
@@ -1046,8 +1046,8 @@
     },
     {
       "id": "SLICE-6",
-      "title": "A go-ahead per commit, per push, per post",
-      "statement": "Every commit, push and post MUST wait for its own go-ahead. Approval in one context does not extend to the next (ASK-1, ASK-2, ASK-3).",
+      "title": "One decision per commit, per push, per post",
+      "statement": "Every commit, push and post MUST be decided on its own: a decision for one does not extend to the next. In confirm mode each waits for a person's go-ahead (ASK-1, ASK-2, ASK-3); in agent mode, the default, the agent decides each one and the decision record keeps the rule with AGENT-1.",
       "mechanisms": [
         "skill"
       ],
@@ -1234,7 +1234,7 @@
     {
       "id": "TRACE-1",
       "title": "An untraceable gated command is confirmed",
-      "statement": "When a command mentions a commit, a push, a bulk add or a forge write but the parser cannot trace it to a git, gh or glab invocation (a variable, an interpreter, an unusual wrapper), the command MUST be confirmed by the user before it runs. A gated command inside a command or process substitution counts as a call. A command made only of programs that print or search their arguments, with no substitution, is text, not a call, and needs no confirmation.",
+      "statement": "When a command mentions a commit, a push, a bulk add or a forge write but the parser cannot trace it to a git, gh or glab invocation (a variable, an interpreter, an unusual wrapper), the command MUST be confirmed by the user before it runs in confirm mode; in agent mode, the default, it runs and the decision record keeps TRACE-1 with AGENT-1. A gated command inside a command or process substitution counts as a call. A command made only of programs that print or search their arguments, with no substitution, is text, not a call, and needs no confirmation.",
       "mechanisms": [
         "hook",
         "skill"

@@ -14,16 +14,19 @@ compatibility: Any git repository; GitHub gets the workflow and the ruleset, Git
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: setup, conventions, agents-md, tracker, configuration
   derived_from: setup-matt-pocock-skills (mattpocock/skills, MIT) for the explore-confirm-write shape and the tracker templates; the configuration, workflow and ruleset steps are the author's own
-  rules: SETUP-1 SETUP-2 SETUP-3 ASK-1 ASK-2 ASK-3 DECIDE-5 EVID-8 GUARD-2
+  rules: SETUP-1 SETUP-2 SETUP-3 ASK-1 ASK-2 ASK-3 AGENT-1 DECIDE-5 EVID-8 GUARD-2
 ---
 
 # Set up conventions
 
 A prompt-driven setup, not a script. Explore, present what was found, confirm, then write.
-Nothing is committed, pushed or imported without its own go-ahead (ASK-1, ASK-2, ASK-3).
+Each commit, push and import is decided on its own (ASK-1, ASK-2, ASK-3). In agent mode, the
+default, the agent decides and the decision record keeps the rule (AGENT-1); in confirm mode each
+waits for the decider's go-ahead. Setup itself confirms its choices with the decider before it
+writes (step 2), in either mode.
 
 ## 1. Explore
 

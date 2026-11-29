@@ -16,7 +16,7 @@ compatibility: Any agent that reads and writes files in a git repository; the co
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: long-running, context, memory, compaction, handoff, progress
   derived_from: the long-running harness posts and the context-engineering post on Anthropic's engineering blog for the progress file, the JSON feature list, the start-up routine and structured note-taking; the rest is the author's own
   rules: HANDOFF-1 HANDOFF-2 HANDOFF-3 HANDOFF-4 HANDOFF-5 RUN-3 EVID-1 DECIDE-1 EVID-10 SETUP-1

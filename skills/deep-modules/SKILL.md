@@ -14,7 +14,7 @@ compatibility: Any codebase. The fan-out in design-it-twice needs an agent runti
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: design, modules, interfaces, seams, testability, architecture
   derived_from: codebase-design (mattpocock/skills, MIT) for the glossary, deepening and design-it-twice; the consent rule for fan-out is the author's own
   rules: DESIGN-1 DESIGN-2 DESIGN-3 DESIGN-4 DESIGN-5 TEST-1 DECIDE-1 VOICE-6

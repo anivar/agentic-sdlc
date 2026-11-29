@@ -14,10 +14,10 @@ compatibility: Any project. Writes docs/plan/PLAN.md unless told another path.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 1.0.0
+  version: 2.1.1
   tags: planning, specification, assumptions, gates, rollout, decisions
   derived_from: spec-driven-development (addyosmani/agent-skills, MIT) for the human review gate between phases and the assumption list; the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0) for comparing the plan with the ask, restated without its text; the template and the decider profile are the author's own
-  rules: PLAN-1 PLAN-2 PLAN-3 PLAN-4 PLAN-5 PLAN-6 PLAN-7 PLAN-8 PLAN-9 PLAN-10 EVID-1 VOICE-2 VOICE-8 VOICE-9 VOICE-13 GRILL-3 REVIEW-7 REVIEW-11
+  rules: PLAN-1 TICKET-1 PLAN-2 PLAN-3 PLAN-4 PLAN-5 PLAN-6 PLAN-7 PLAN-8 PLAN-9 PLAN-10 EVID-1 VOICE-2 VOICE-8 VOICE-9 VOICE-13 GRILL-3 REVIEW-7 REVIEW-11
 ---
 
 # Plan a project
@@ -79,7 +79,7 @@ Cut in this order: <list>. Never cut: <list>.
 
 | Id | Rule | In practice |
 |---|---|---|
-| PLAN-1 | One plan file, dated steps with done-when | A step is at most three days, has one owner, a date the owner named, and a "done when" someone else can check. Each step is reversible, or says how it is undone. A gate sits between phases. |
+| PLAN-1 | One plan file, dated steps with done-when | A step is at most three days (calendar time; it holds one or more tickets of one session each, TICKET-1), has one owner, a date the owner named, and a "done when" someone else can check. Each step is reversible, or says how it is undone. A gate sits between phases. |
 | PLAN-2 | Assumptions tied to tests | Number each assumption, tie it to the test, query or vendor answer that proves it, or mark it open. The first step attacks the riskiest assumption. Vertical slices that work end to end, not layers. |
 | PLAN-3 | Cut order and never-cut list | Say what goes first if time runs short and what never goes. A slip is reported before its date; a scope cut goes in the headline; a baseline never moves silently. |
 | PLAN-4 | Behaviour change stated up front | Does it break existing behaviour, what exactly changes, what was parked. A failure-mode table (failure, allowed impact, mechanism, test) and a per-client compatibility table. New pieces degrade alone; one bug never stops the business. |

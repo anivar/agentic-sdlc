@@ -2,10 +2,10 @@
 #
 #   jobs:
 #     conventions:
-#       uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@v1.0.0
+#       uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@v2.1.0
 #       with:
 #         strict: true          # refuse any vendor mention, not only attribution (ATTR-2)
-#         ref: v1.0.0           # the agentic-sdlc ref whose checks run; pin it with the uses line
+#         ref: v2.1.0           # the agentic-sdlc ref whose checks run; pin it with the uses line
 #
 # It sees the pull request title, body and branch commits. It does not see a merge body
 # typed at squash-merge time; the Claude Code hook covers that side.
