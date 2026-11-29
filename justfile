@@ -76,6 +76,9 @@ codex-check:
     codex debug prompt-input > "$home/prompt.json"
     for dir in skills/*/; do grep -q "agentic-sdlc:$(basename "$dir")" "$home/prompt.json" || { echo "codex does not load $(basename "$dir")"; exit 1; }; done
     echo "codex loads every skill"
+    uv run agentic-sdlc export --target codex > "$home/agentic-sdlc.rules"
+    codex execpolicy check --rules "$home/agentic-sdlc.rules" -- git push -f origin main | grep -q '"forbidden"'
+    echo "codex forbids what the export names"
 
 # Newer versions of the development dependencies, if any.
 outdated:

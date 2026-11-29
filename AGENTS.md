@@ -24,8 +24,9 @@ file is about changing the product.
 3. The hook stays standard-library Python that runs on 3.9. No dependency is added to the
    runtime path. `tests/` run on 3.9 and 3.14 in CI and on the stock macOS interpreter.
 4. `command.py` parses; `guard.py` decides; `text.py` matches; `hook.py` and `cli.py` adapt;
-   `runs.py` launches and supervises runs and decides nothing. A new mechanism goes into the
-   first three modules, not into the adapters or the launcher.
+   `runs.py` launches and supervises runs and decides nothing; `native.py` renders refusals the
+   guard already makes in each agent's own policy format and decides nothing. A new mechanism
+   goes into the first three modules, not into the adapters, the launcher or the export.
 5. `docs/coverage.md` is generated. Run `agentic-sdlc coverage` after a registry change; CI
    fails when it is stale.
 6. Every `skills/*/SKILL.md` cites existing rule ids, lists in `metadata.rules` exactly the ids its

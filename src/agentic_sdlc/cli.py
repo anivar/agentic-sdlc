@@ -37,6 +37,7 @@ if __name__ == "__main__" and str(PACKAGE_DIR) not in sys.path:
 from agentic_sdlc import (  # noqa: E402
     __version__,  # noqa: E402
     guard,
+    native,
     record,
     registry,
     runs,
@@ -187,6 +188,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dir", default=".", help="repository directory")
     p.add_argument("--force", action="store_true", help="replace a hook this tool did not write")
     p.set_defaults(func=cmd_hooks)
+
+    p = sub.add_parser(
+        "export",
+        help="print the registry's refusals as Claude Code permission rules or a Codex .rules file",
+    )
+    p.add_argument("--target", choices=["claude", "codex"], required=True)
+    p.add_argument("--dir", default=".", help="repository whose .agentic-sdlc.json applies")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("log", help="print the decisions the hook recorded for this repository")
     p.add_argument("--dir", default=".", help="repository directory")
@@ -989,6 +998,14 @@ def cmd_hooks(args: argparse.Namespace) -> int:
 
 
 # log, check-mr, bench ---------------------------------------------------------------------
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    """The refusals in the agent's own policy format, on stdout. It writes nothing: the files it
+    belongs in are the guard's own configuration (GUARD-2), which a person changes."""
+    cfg = config_mod.load(Path(args.dir).resolve())
+    sys.stdout.write(native.render(args.target, cfg))
+    return 0
 
 
 def cmd_log(args: argparse.Namespace) -> int:

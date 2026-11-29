@@ -92,3 +92,8 @@ jobs:
             name="$(basename "$dir")"
             grep -q "agentic-sdlc:$name" "$CODEX_HOME/prompt.json" || { echo "codex does not load $name"; exit 1; }
           done
+      - name: Codex loads the exported rules and forbids a force push to main
+        run: |
+          python3 src/agentic_sdlc/cli.py export --target codex > "$RUNNER_TEMP/agentic-sdlc.rules"
+          codex execpolicy check --rules "$RUNNER_TEMP/agentic-sdlc.rules" -- git push -f origin main | grep -q '"forbidden"'
+          codex execpolicy check --rules "$RUNNER_TEMP/agentic-sdlc.rules" -- git push origin feature | grep -q '"matchedRules":\[\]'

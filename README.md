@@ -223,9 +223,9 @@ are refused with the reason they would have asked with.
 | Commands outside the Bash tool and the forge MCP tools: `!`-prefixed commands typed by the user, other agents, an MCP server whose name does not name a forge and is not in `posting.mcp_servers` | the hooks see Bash, the file tools and MCP tools; an MCP tool counts as a forge tool by its server's name | the git hooks for commits and pushes made any way at all; the CI check for pull request text |
 | The merge body typed at squash-merge time | the pull request workflow sees title, body and branch commits; the merge body is written after the checks ran | the hook, when the merge runs through the Bash tool with the body inline or in a file that exists; a body built by `$( … )` is not readable before it runs and the hook says so in its ask |
 | Commit-message rules on the forge | GitHub rulesets offer metadata rules on the Enterprise plan only | the required status check from the workflow |
-| A user who sets `disableAllHooks`, or a mod that approves after the hook | the hook is a plugin hook, not a managed one | the CI check; the ruleset |
+| A user who sets `disableAllHooks`, or a mod that approves after the hook | the hook is a plugin hook, not a managed one | `agentic-sdlc export --target claude` in managed settings, for the refusals it can express; the CI check; the ruleset |
 | Codex before a person trusts the hooks | Codex runs a plugin's hooks only after review | the git hooks; the CI check; the ruleset. The install steps include the trust step |
-| A hook that times out under Codex | Codex's hooks documentation says a tool hook is "a useful guardrail, not a complete enforcement boundary" and does not say what a timeout does to the call; the wrapper turns a missing `python3` into exit 2, but a kill happens outside it | the git hooks; the CI check; the ruleset. No live Codex session has been run against the hook yet: `docs/verification.md` has the procedure |
+| A hook that times out under Codex | Codex's hooks documentation says a tool hook is "a useful guardrail, not a complete enforcement boundary" and does not say what a timeout does to the call; the wrapper turns a missing `python3` into exit 2, but a kill happens outside it | `agentic-sdlc export --target codex` for the refusals a prefix rule can express; the git hooks; the CI check; the ruleset. No live Codex session has been run against the hook yet: `docs/verification.md` has the procedure |
 | Modes that cannot prompt (`bypassPermissions`, `dontAsk`) | an `ask` has nowhere to go there | the hook returns a blocking error with the reason in those modes; observed in print mode on 2026-10-10 ([`CHANGELOG.md`](CHANGELOG.md)): the block held for the commit, the secret file and the Read tool in both |
 | The unattended signal | it is an environment variable of the Claude Code process: a background session takes its supervisor's environment, and a repository's committed `.claude/settings.json` `env` block may set it (inferred from the documentation, not tested) | the guard still refuses a commit on a protected branch and every push outside `unattended.push_branches`; committed config can already remove the asks with `confirm.scope: off` |
 | The interactive prompt under `acceptEdits` and auto | the documentation states the auto-mode behaviour; print mode refuses an ask in both ([`CHANGELOG.md`](CHANGELOG.md)) | recorded once observed interactively; `docs/verification.md` is the procedure |
@@ -237,6 +237,28 @@ are refused with the reason they would have asked with.
 | A crash in the hook on the file tools | it carries no `onFailure: block`, by design: a broken guard must not stop every read | a failed check refuses the guard's configuration and secret files and passes the rest; the Bash hook refuses every shell command when it fails; the error shows in the transcript |
 | A bulk stage outside the Bash tool (another agent's manifest, a person at a shell) | STAGE-1 lives in the Claude Code hook only; there is no git hook for staging | code review, said plainly: no server-side mechanism refuses a swept-in file |
 | Attribution patterns dodged with look-alike letters or invisible characters | the patterns match ASCII vendor names and trailer keys | each line is normalized before the scan (NFKD, format characters stripped, confusable Cyrillic and Greek mapped to ASCII), and a footer verb followed by any tool-shaped token fires without a known vendor; a script outside the confusable map still evades, and the git hooks and CI scan the same landed text |
+
+### A second layer in the agent's own policy
+
+`agentic-sdlc export` prints the refusals that hold in every mode in the agent's own permission
+format, for the case where the hook does not run: a user who set `disableAllHooks`, a hook that
+timed out under Codex, a broken install.
+
+```bash
+agentic-sdlc export --target claude   # a permissions block for .claude/settings.json or managed settings
+agentic-sdlc export --target codex    # a .rules file for .codex/rules/ or ~/.codex/rules/
+```
+
+The Claude Code block denies the bulk stages (STAGE-1), the hook-bypass flags (GUARD-1) and the
+force pushes and deletions of each protected branch (PUSH-1), and puts the secret-file reads
+(SECRET-3) and the guard's configuration files (GUARD-2) under `deny` in agent mode or `ask` in
+confirm mode. The Codex file holds `forbidden` prefix rules for the same commands, minus the ones
+the hook refuses only in their exact form (`git add -A` is refused, `git add -A src/` passes, and a
+prefix rule cannot tell them apart). The export writes nothing: the files it belongs in are the
+guard's own configuration, which a person changes. A native rule matches the command's text from
+its start, so it is narrower than the hook (`git push origin main --force` passes it); the tests
+check that every command it names is one the guard refuses, and CI loads the Codex file with
+`codex execpolicy check`.
 
 ## Why no tool attribution
 
@@ -410,7 +432,7 @@ Each prints the decision, the rule ids and the reason. `--json` prints what the 
 │                          guard.sh, the wrapper that refuses when the hook cannot run
 ├── src/agentic_sdlc/      command.py (parse), guard.py (decide), text.py (patterns),
 │                          config.py, registry.py, record.py, hook.py (adapter), runs.py
-│                          (the run launcher), cli.py
+│                          (the run launcher), native.py (the export), cli.py
 ├── rules/registry.json    every rule, stable ids, mechanism, owner
 ├── schemas/               config and registry JSON Schemas
 ├── skills/<name>/         SKILL.md, references/ and NOTICE per skill; setup-conventions/assets/ holds what it writes
