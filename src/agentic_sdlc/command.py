@@ -1876,3 +1876,143 @@ def carried_text(parsed: Parsed, cwd: Path | None) -> str:
         if "\\n" in parsed.raw:
             pieces.append(parsed.raw.replace("\\n", "\n"))
     return "\n".join(pieces)
+
+
+# An MCP tool call reaches the hook as tool_name mcp__<server>__<tool> with its arguments as a
+# JSON object. A forge server is named for the forge; posting.mcp_servers adds more. The verb is
+# read from the tool's name, the way the gh and glab tables read a subcommand (ASK-3, ATTR-1).
+FORGE_MCP_SERVER_RE = re.compile(r"github|gitlab|gitea|forgejo|bitbucket|codeberg", re.IGNORECASE)
+MCP_VERBS = (
+    r"get|list|search|read|view|fetch|download|show|describe|find|query|whoami|check|diff|compare"
+)
+MCP_READ_RE = re.compile(rf"^(?:{MCP_VERBS})(?:_|$)|_(?:{MCP_VERBS})$", re.IGNORECASE)
+MCP_WRITE_VERBS = (
+    r"create|update|delete|merge|add|push|fork|close|reopen|submit|request|assign|unassign"
+    r"|remove|resolve|unresolve|enable|disable|set|edit|comment|post|publish|reply|approve"
+    r"|dismiss|lock|unlock|label|run|rerun|trigger|cancel|transfer|archive|star|unstar|mark"
+    r"|upload|write|rename|move|revert|sync|retry|invite"
+)
+MCP_WRITE_RE = re.compile(rf"^(?:{MCP_WRITE_VERBS})(?:_|$)|_(?:{MCP_WRITE_VERBS})$", re.IGNORECASE)
+# Arguments that hold change text: a title, a body, a commit message, a comment. File content is
+# not change text and is left to SECRET-1 and the pull request check.
+MCP_TEXT_KEYS = {
+    "title",
+    "body",
+    "message",
+    "commit_message",
+    "commit_title",
+    "commitmessage",
+    "committitle",
+    "description",
+    "notes",
+    "comment",
+    "text",
+    "release_notes",
+}
+MCP_PR_KEYS = (
+    "pullNumber",
+    "pull_number",
+    "pullRequestNumber",
+    "pr_number",
+    "number",
+    "merge_request_iid",
+    "mergeRequestIid",
+    "mr_iid",
+    "iid",
+)
+MCP_HEAD_KEYS = ("head", "source_branch", "sourceBranch", "branch")
+
+
+@dataclass
+class McpCall:
+    """What the guard needs from one MCP tool call."""
+
+    server: str
+    tool: str
+    forge: bool = False
+    write: bool = False
+    unrecognized: bool = False
+    texts: list[str] = field(default_factory=list)
+    pr: int | None = None
+    head: str = ""
+    opens: bool = False
+    merges: bool = False
+    reviews: bool = False
+
+    @property
+    def name(self) -> str:
+        return f"{self.server} {self.tool}"
+
+
+def split_mcp_name(tool_name: str) -> tuple[str, str] | None:
+    """(server, tool) for an MCP tool name, or None for any other tool."""
+    if not tool_name.startswith("mcp__"):
+        return None
+    server, sep, tool = tool_name[5:].partition("__")
+    if not sep or not server or not tool:
+        return None
+    return server, tool
+
+
+def _mcp_texts(value: object, out: list[str], key: str = "") -> None:
+    if isinstance(value, str):
+        if key.lower() in MCP_TEXT_KEYS and value.strip():
+            out.append(value)
+    elif isinstance(value, dict):
+        for name, item in value.items():
+            _mcp_texts(item, out, str(name))
+    elif isinstance(value, list):
+        for item in value:
+            _mcp_texts(item, out, key)
+
+
+def _mcp_number(arguments: dict) -> int | None:
+    for key in MCP_PR_KEYS:
+        value = arguments.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int) and value > 0:
+            return value
+        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+            return int(value)
+    return None
+
+
+def parse_mcp(
+    tool_name: str, arguments: object, extra_servers: Iterable[str] = ()
+) -> McpCall | None:
+    """The forge facts of an MCP tool call, or None when the tool is not an MCP tool."""
+    parts = split_mcp_name(tool_name)
+    if parts is None:
+        return None
+    server, tool = parts
+    call = McpCall(server=server, tool=tool)
+    extra = [re.compile(p, re.IGNORECASE) for p in extra_servers]
+    call.forge = bool(FORGE_MCP_SERVER_RE.search(server)) or any(p.search(server) for p in extra)
+    if not call.forge:
+        return call
+    args = arguments if isinstance(arguments, dict) else {}
+    method = args.get("method")
+    method = method.lower() if isinstance(method, str) else ""
+    if MCP_READ_RE.search(tool) and not MCP_WRITE_RE.search(tool):
+        return call
+    if MCP_WRITE_RE.search(tool):
+        call.write = True
+    else:
+        call.unrecognized = True
+    _mcp_texts(args, call.texts)
+    call.pr = _mcp_number(args)
+    low = tool.lower()
+    pull = "pull" in low or "merge_request" in low or low.endswith("_mr") or "_mr_" in low
+    if low.startswith("merge") and pull:
+        call.merges = True
+    elif "review" in low and pull and method not in ("delete_pending", "delete"):
+        call.reviews = "comment" not in low or "submit" in low
+    elif low.startswith("create") and pull and "review" not in low and "comment" not in low:
+        call.opens = True
+        for key in MCP_HEAD_KEYS:
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                call.head = value.split(":")[-1]
+                break
+    return call

@@ -31,6 +31,10 @@ refuses only the guard's configuration and secret files.
 
 Codex sends a file edit as ``apply_patch`` with the patch in ``tool_input.command``; every
 file the patch names is checked as an edit.
+
+An MCP tool of a forge server (``mcp__github__create_pull_request``) is decided like the gh or
+glab verb it stands for: a write asks (ASK-3, a recorded allow in agent mode) and its title, body
+and message are scanned for attribution (ATTR-1).
 """
 
 from __future__ import annotations
@@ -169,6 +173,8 @@ def dispatch(call: Call, argv: list[str]) -> int:
         return before_patch(call)
     if call.tool == "Bash" and call.command.strip():
         return before_bash(call)
+    if call.tool.startswith("mcp__"):
+        return before_mcp(call)
     return 0
 
 
@@ -244,6 +250,27 @@ def before_patch(call: Call) -> int:
     if decision.permission == "allow" and not record.must_record(decision.rules):
         return 0
     return settle(call, cfg, decision, subject=", ".join(paths), kinds=["patch"], ms=0.0)
+
+
+def before_mcp(call: Call) -> int:
+    """An MCP tool call: a forge write asks (ASK-3) and its text is scanned (ATTR-1). When the
+    check fails, a forge tool that may write is refused and every other MCP tool passes."""
+    try:
+        cfg = config_mod.load(call.cwd)
+        decision = guard.decide_mcp(call.tool, call.input, call.cwd, cfg)
+    except Exception as exc:  # noqa: BLE001
+        report_error(exc)
+        parsed = command_mod.parse_mcp(call.tool, call.input)
+        if parsed is not None and parsed.forge and (parsed.write or parsed.unrecognized):
+            return block(
+                f"agentic-sdlc could not check {call.tool} ({exc!r}), so its refusal rules never "
+                "ran and the forge write is refused. Do not retry it: list it as a held call"
+            )
+        return 0
+    if not decision.rules:
+        return 0
+    subject = call.tool + " " + json.dumps(call.input, sort_keys=True, ensure_ascii=False)
+    return settle(call, cfg, decision, subject=subject, kinds=["mcp"], ms=0.0)
 
 
 def refuse_guarded_paths(paths: list[str], exc: Exception) -> int:

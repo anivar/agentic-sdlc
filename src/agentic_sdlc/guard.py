@@ -659,6 +659,46 @@ def decide_files(
     return decision
 
 
+def decide_mcp(
+    tool_name: str,
+    arguments: object,
+    cwd: Path | None = None,
+    cfg: config_mod.Config | None = None,
+) -> Decision:
+    """An MCP tool call. A forge tool that writes asks like the gh or glab verb it stands for
+    (ASK-3), one the hook cannot classify asks too, and the title, body and message it carries
+    are scanned for attribution (ATTR-1, ATTR-2). A read, or a tool of any other server, is
+    allowed with no rule."""
+    cfg = cfg or config_mod.Config()
+    titles = registry.titles()
+    fixes = registry.fixes()
+    decision = Decision()
+    call = command_mod.parse_mcp(tool_name, arguments, cfg.mcp_forge_servers)
+    if call is None or not call.forge or not (call.write or call.unrecognized):
+        return decision
+
+    def add(permission: str, rule: str, reason: str) -> None:
+        decision.add(permission, rule, f"{titles.get(rule, rule)}: {reason}", fixes.get(rule, ""))
+
+    for finding in text.attribution_findings("\n".join(call.texts), cfg):
+        add("deny", finding.rule, f"{finding.name} ({finding.excerpt})")
+    today = datetime.now(timezone.utc).date()
+    quiet = {q["rule"]: q["until"] for q in cfg.quiet_rules if q["until"] >= today}
+    if call.unrecognized:
+        add("ask", "ASK-3", f"{call.name} is not a tool the hook recognizes; review it yourself")
+    elif cfg.confirm_post:
+        if "ASK-3" in quiet:
+            decision.reasons.append(
+                f"ASK-3: suppressed by confirm.quiet_rules until {quiet['ASK-3']}"
+            )
+        else:
+            add("ask", "ASK-3", f"{call.name} publishes or changes something on the forge")
+    apply_mode(decision, cfg, titles, fixes)
+    if cfg.problems:
+        decision.reasons.append("config: " + "; ".join(cfg.problems))
+    return decision
+
+
 def staged_diff(cwd: Path) -> str:
     try:
         result = subprocess.run(

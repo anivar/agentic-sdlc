@@ -20,7 +20,7 @@ enforce the rules an agent must not be able to talk its way past:
 
 - a **hook for Claude Code and Codex** on every shell command that refuses tool attribution, bulk
   staging, hook-bypass flags, force pushes to protected branches and staged secrets, and decides
-  every commit, push and post; the same hook guards credential files and values, the guard's own
+  every commit, push and post, including a post made through a forge's MCP tools; the same hook guards credential files and values, the guard's own
   configuration and database writes that reach production, and checks the commit that just
   landed. In agent mode, the default, nothing asks: the agent answers the commit, push and post
   itself and the decision record keeps the rule (AGENT-1), while a credential read or print, a
@@ -137,13 +137,13 @@ SECRET-3, GUARD-2 and PROD-1, which are refused; a call marked **denied** is sti
 | Rule | What happens | Where |
 |---|---|---|
 | AGENT-1 | in agent mode, the default, any call another rule **asks** about: **runs**, and the decision record keeps that rule beside AGENT-1; a credential read (SECRET-3) or print (SECRET-2), a change to the guard's configuration (GUARD-2), a production write (PROD-1) and a gated command the guard could not analyse: **denied**, recorded with AGENT-1; `"mode": "confirm"` in `.agentic-sdlc.json` or `AGENTIC_SDLC_MODE=confirm` turns it off, and an unknown value or a configuration file the guard cannot read means confirm | hook |
-| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text: **denied** | hook, before the command and again on the message at HEAD after a commit ran; git `commit-msg` hook; CI for pull request title, body and commits |
+| ATTR-1 | any trailer naming a tool, a "Generated with" footer, or the robot emoji beside one, in a commit, pull request, issue or release text, sent through the shell or a forge MCP tool: **denied** | hook, before the command, on a forge MCP tool's title, body and message, and again on the message at HEAD after a commit ran; git `commit-msg` hook; CI for pull request title, body and commits |
 | ATTR-2 | any vendor mention in change text when the repository opts into strict mode: **denied** | hook, git `commit-msg` hook, CI |
 | STAGE-1 | `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, `git commit -a`: **denied**; `git add -A src/` passes | hook |
 | PUSH-1 | a force push to, or deletion of, a protected branch: **denied** | hook, git `pre-push` hook, ruleset |
 | PUSH-2 | a force push of a tag: **asks**, and says that tag-triggered workflows run again | hook |
 | SECRET-1 | a key-shaped literal in the staged changes: **denied** (built-in patterns, plus TruffleHog's detectors when installed, over the added lines only) | hook, git `pre-commit` hook, CI |
-| ASK-1, ASK-2, ASK-3 | every `git commit`, `git push`, and every `gh`/`glab` command that creates or changes something on the forge: **asks**. A `gh`/`glab` subcommand the verb tables know as neither write nor read asks too ("review it yourself"), and a weekly CI job diffs the tables against the installed CLIs so a new write verb is caught. The forced prompt is documented for auto mode. In `bypassPermissions` and `dontAsk`, which cannot prompt, the hook returns a blocking error with the reason instead ([ADR 0005](docs/adr/0005-a-blocking-error-where-no-prompt-is-possible.md)); what each mode does is recorded in [`CHANGELOG.md`](CHANGELOG.md) as it is observed | hook |
+| ASK-1, ASK-2, ASK-3 | every `git commit`, `git push`, every `gh`/`glab` command that creates or changes something on the forge, and every write through a forge server's MCP tool (`mcp__github__create_pull_request`, `mcp__github__merge_pull_request`): **asks**. A `gh`/`glab` subcommand the verb tables know as neither write nor read asks too ("review it yourself"), as does a forge MCP tool whose name the hook cannot classify, and a weekly CI job diffs the tables against the installed CLIs so a new write verb is caught. The forced prompt is documented for auto mode. In `bypassPermissions` and `dontAsk`, which cannot prompt, the hook returns a blocking error with the reason instead ([ADR 0005](docs/adr/0005-a-blocking-error-where-no-prompt-is-possible.md)); what each mode does is recorded in [`CHANGELOG.md`](CHANGELOG.md) as it is observed | hook |
 | TRACE-1 | a command that mentions a commit, push, bulk add or forge write but cannot be traced to a `git`, `gh` or `glab` call (a variable, an interpreter, an unusual wrapper), or runs one inside a command or process substitution: **asks**. A command made only of `echo`, `printf`, `cat`, `head`, `tail`, `grep`, `rg`, `wc` or `ls` prints or searches the text and passes | hook |
 | TRACE-2 | a command the parser cannot trace at all, when the repository sets `trace.untracked` to ask or deny: **that decision**; a command made only of read-only programs passes | hook |
 | GUARD-1 | `--no-verify` or `commit -n`, a `git -c core.hooksPath=…`, `include.path=…` or alias override on the command line, `git config` setting those keys, or git configuration set through the environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`): **denied** | hook |
@@ -208,7 +208,7 @@ are refused with the reason they would have asked with.
 
 | Gap | Why | What covers it |
 |---|---|---|
-| Commands outside the Bash tool: MCP tools that post, `!`-prefixed commands typed by the user, other agents | hooks see Bash tool calls only | the git hooks for commits and pushes made any way at all; the CI check for pull request text |
+| Commands outside the Bash tool and the forge MCP tools: `!`-prefixed commands typed by the user, other agents, an MCP server whose name does not name a forge and is not in `posting.mcp_servers` | the hooks see Bash, the file tools and MCP tools; an MCP tool counts as a forge tool by its server's name | the git hooks for commits and pushes made any way at all; the CI check for pull request text |
 | The merge body typed at squash-merge time | the pull request workflow sees title, body and branch commits; the merge body is written after the checks ran | the hook, when the merge runs through the Bash tool with the body inline or in a file that exists; a body built by `$( … )` is not readable before it runs and the hook says so in its ask |
 | Commit-message rules on the forge | GitHub rulesets offer metadata rules on the Enterprise plan only | the required status check from the workflow |
 | A user who sets `disableAllHooks`, or a mod that approves after the hook | the hook is a plugin hook, not a managed one | the CI check; the ruleset |
@@ -268,6 +268,7 @@ a default; an absent file means the defaults.
 | `unattended.push_branches` | `[]`; glob patterns such as `"agent/*"` for the branches an unattended run may push to. A protected branch never matches. Empty refuses every push | RUN-1 |
 | `secrets.scan_staged`, `secrets.scanner`, `secrets.extra_patterns` | `true`, `"trufflehog"` (or `"none"`), `[]`; the 1.0 key `use_gitleaks` still reads, with a warning | SECRET-1 |
 | `posting.extra_commands` | `[]`; regular expressions that count as a post | ASK-3 |
+| `posting.mcp_servers` | `[]`; regular expressions matched against an MCP server's name, beyond the built-in forge names (`github`, `gitlab`, `gitea`, `forgejo`, `bitbucket`, `codeberg`), whose writes ask and whose text is scanned | ASK-3, ATTR-1 |
 | `record.decisions`, `record.shadow`, `record.path` | `false`, `false`, `<git common dir>/agentic-sdlc/decisions.jsonl`; `AGENTIC_SDLC_RECORD=1` and `AGENTIC_SDLC_SHADOW=1` override for one session; AGENT-1 and RUN-4 decisions are kept whatever `record.decisions` says | the decision record ([ADR 0006](docs/adr/0006-the-decision-record-holds-a-hash-not-the-command.md)); shadow records and lets every command through |
 
 ## Adopting it in a repository
@@ -392,7 +393,7 @@ Each prints the decision, the rule ids and the reason. `--json` prints what the 
 
 ```
 ├── .claude-plugin/        plugin.json, marketplace.json (read by Claude Code and by Codex)
-├── hooks/                 hooks.json: PreToolUse on Bash and the file tools, PostToolUse on Bash;
+├── hooks/                 hooks.json: PreToolUse on Bash, the file tools and MCP tools, PostToolUse on Bash;
 │                          guard.sh, the wrapper that refuses when the hook cannot run
 ├── src/agentic_sdlc/      command.py (parse), guard.py (decide), text.py (patterns),
 │                          config.py, registry.py, record.py, hook.py (adapter), runs.py
