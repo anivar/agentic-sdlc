@@ -106,7 +106,7 @@ def test_every_hook_rule_has_a_fix_line_and_examples():
     for rule in registry.rules():
         if "hook" in rule["mechanisms"]:
             assert rule.get("fix"), rule["id"]
-            if rule["id"] not in ("ATTR-2", "SECRET-1", "GUARD-2"):
+            if rule["id"] not in ("ATTR-2", "SECRET-1", "GUARD-2", "REVIEW-13"):
                 keys = ("examples", "examples_unattended", "examples_agent")
                 assert any(rule.get(key) for key in keys), rule["id"]
 

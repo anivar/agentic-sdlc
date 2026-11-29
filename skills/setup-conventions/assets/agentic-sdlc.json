@@ -22,7 +22,11 @@
     "extra_patterns": []
   },
   "posting": {
-    "extra_commands": []
+    "extra_commands": [],
+    "mcp_servers": []
+  },
+  "review": {
+    "separate_sessions": false
   },
   "unattended": {
     "push_branches": ["agent/*"]

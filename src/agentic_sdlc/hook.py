@@ -83,6 +83,11 @@ class Call:
         return "turn_id" not in self.event
 
     @property
+    def session(self) -> str:
+        value = self.event.get("session_id")
+        return value if isinstance(value, str) else ""
+
+    @property
     def note_key(self) -> str:
         """The key that ties a PreToolUse decision to the PostToolUse event of the same call:
         the tool call's id, or the hash of what it runs."""
@@ -179,6 +184,7 @@ def dispatch(call: Call, argv: list[str]) -> int:
         code = after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
         if code == 0:
             tell_agent(call)
+            record_review_acts(call)
         return code
     if call.tool in FILE_TOOLS:
         return before_file(call)
@@ -196,7 +202,7 @@ def before_bash(call: Call) -> int:
     cfg: config_mod.Config | None = None
     try:
         cfg = config_mod.load(call.cwd)
-        decision = guard.decide(call.command, call.cwd, cfg)
+        decision = guard.decide(call.command, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001 - the hook must never crash the session
         report_error(exc)
         if guard.looks_gated(call.command):
@@ -270,7 +276,7 @@ def before_mcp(call: Call) -> int:
     check fails, a forge tool that may write is refused and every other MCP tool passes."""
     try:
         cfg = config_mod.load(call.cwd)
-        decision = guard.decide_mcp(call.tool, call.input, call.cwd, cfg)
+        decision = guard.decide_mcp(call.tool, call.input, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
         parsed = command_mod.parse_mcp(call.tool, call.input)
@@ -379,6 +385,39 @@ def tell_agent(call: Call) -> None:
     }
     sys.stdout.write(json.dumps(payload))
     sys.stdout.flush()
+
+
+def record_review_acts(call: Call) -> None:
+    """PostToolUse, with review.separate_sessions on: remember which session opened or reviewed
+    which pull request, for the merge check (REVIEW-13). The call ran, so the act happened; the
+    number of a request just opened is read from the URL in the tool's output."""
+    try:
+        cfg = config_mod.load(call.cwd)
+        if not cfg.separate_sessions or not call.session:
+            return
+        output_text = json.dumps(call.event.get("tool_response"), ensure_ascii=False)
+        acts: list[tuple[str, int | None, str]] = []
+        if call.tool == "Bash" and call.command.strip():
+            for facts in command_mod.parse(call.command, call.cwd).commands:
+                if facts.pr_act not in ("open", "review"):
+                    continue
+                number = command_mod.pr_number(facts.pr_target)
+                branch = facts.pr_head or ("" if number else facts.pr_target)
+                if facts.pr_act == "open" and number is None:
+                    number = command_mod.pr_number(output_text)
+                if not branch and (facts.pr_act == "open" or number is None):
+                    branch = command_mod.current_branch(facts.workdir or call.cwd) or ""
+                acts.append((facts.pr_act, number, branch))
+        else:
+            mcp = command_mod.parse_mcp(call.tool, call.input, cfg.mcp_forge_servers)
+            if mcp is not None and mcp.forge and mcp.opens:
+                acts.append(("open", mcp.pr or command_mod.pr_number(output_text), mcp.head))
+            elif mcp is not None and mcp.forge and mcp.reviews:
+                acts.append(("review", mcp.pr, ""))
+        for act, number, branch in acts:
+            record.append_act(call.cwd, act, number, branch, call.session)
+    except Exception as exc:  # noqa: BLE001 - remembering an act must never fail the call
+        report_error(exc)
 
 
 def after_bash(call: Call) -> int:

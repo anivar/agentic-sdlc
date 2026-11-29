@@ -184,3 +184,36 @@ def pop_note(cwd: Path, key: str) -> list[str]:
     with contextlib.suppress(OSError):
         (folder / NOTES_NAME).write_text(json.dumps(notes) + "\n", encoding="utf-8")
     return [r for r in rules if isinstance(r, str)] if isinstance(rules, list) else []
+
+
+# The pull requests this repository's sessions opened and reviewed, for REVIEW-13. Kept apart
+# from the decision record so its counts stay counts of decisions. An entry holds the act, the
+# request number or branch, the session id and the time; never a title, a body or a command.
+ACTS_NAME = "reviews.jsonl"
+ACTS_READ = 5000
+
+
+def append_act(cwd: Path, act: str, pr: int | None, branch: str, session: str) -> None:
+    folder = _state_dir(cwd)
+    if folder is None or not session or (pr is None and not branch):
+        return
+    line = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "act": act,
+        "pr": pr,
+        "branch": branch,
+        "session": session,
+    }
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / ACTS_NAME, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError:
+        return
+
+
+def read_acts(cwd: Path) -> list[dict[str, Any]]:
+    folder = _state_dir(cwd)
+    if folder is None:
+        return []
+    return [e for e in read(folder / ACTS_NAME, ACTS_READ) if isinstance(e, dict)]

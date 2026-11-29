@@ -622,6 +622,21 @@
       "notes": "The answer kinds and the settled-finding rules follow egm-resolve and egm-review-loop in the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0), restated; no text is copied."
     },
     {
+      "id": "REVIEW-13",
+      "title": "The author's session does not merge its own change unreviewed",
+      "statement": "In agent mode, when the repository sets review.separate_sessions to true, a merge of a pull or merge request (gh pr merge, glab mr merge, or a forge MCP merge tool) MUST be refused unless the record holds a review of that request (gh pr review, glab mr approve or note, or a forge MCP review tool) from a session other than the one that opened it, or, when no session in this repository opened it, from a session other than the one merging. A merge whose request the hook cannot identify by number, or that arrives without a session id, MUST be refused.",
+      "mechanisms": [
+        "hook",
+        "skill"
+      ],
+      "decision": "deny",
+      "owner": "review-change",
+      "since": "2.2.0",
+      "status": "active",
+      "fix": "Ask a fresh session to review the pull request (gh pr review <n> --comment), then merge; or a person merges it on the forge.",
+      "notes": "The record of who opened and reviewed which request is .git/agentic-sdlc/reviews.jsonl, shared by the worktrees of one clone; sessions on other machines do not see it. Off by default. See docs/adr/0010-the-author-session-does-not-merge-unreviewed.md."
+    },
+    {
       "id": "PLAN-1",
       "title": "One plan file, dated steps with done-when",
       "statement": "A plan MUST be one file per project or topic, with dated steps of at most three days, each with one owner, a date the owner named, and a \"done when\" someone else can check. Each step is reversible or says how it is undone.",

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import command as command_mod
 from . import config as config_mod
-from . import registry, text
+from . import record, registry, text
 
 RULE_IDS = (
     "ATTR-1",
@@ -39,6 +39,7 @@ RULE_IDS = (
     "GUARD-2",
     "RUN-1",
     "PROD-1",
+    "REVIEW-13",
 )
 
 # The reason an unattended run gets in place of a prompt nobody would answer (RUN-1). It is read
@@ -309,7 +310,12 @@ def _only_quoting(parsed: command_mod.Parsed, scan: ShellText) -> bool:
     )
 
 
-def decide(command: str, cwd: Path | None = None, cfg: config_mod.Config | None = None) -> Decision:
+def decide(
+    command: str,
+    cwd: Path | None = None,
+    cfg: config_mod.Config | None = None,
+    session: str = "",
+) -> Decision:
     cfg = cfg or config_mod.Config()
     titles = registry.titles()
     fixes = registry.fixes()
@@ -519,6 +525,12 @@ def decide(command: str, cwd: Path | None = None, cfg: config_mod.Config | None 
                 f"{facts.post_reason} is not a subcommand the hook recognizes; review it yourself",
             )
 
+    merges = []
+    for facts in parsed.commands:
+        if facts.pr_act == "merge":
+            number = command_mod.pr_number(facts.pr_target)
+            merges.append((number, "" if number else facts.pr_target))
+    separate_sessions(decision, merges, session, cwd, cfg)
     apply_mode(decision, cfg, titles, fixes)
     if cfg.problems:
         decision.reasons.append("config: " + "; ".join(cfg.problems))
@@ -664,6 +676,7 @@ def decide_mcp(
     arguments: object,
     cwd: Path | None = None,
     cfg: config_mod.Config | None = None,
+    session: str = "",
 ) -> Decision:
     """An MCP tool call. A forge tool that writes asks like the gh or glab verb it stands for
     (ASK-3), one the hook cannot classify asks too, and the title, body and message it carries
@@ -693,6 +706,8 @@ def decide_mcp(
             )
         else:
             add("ask", "ASK-3", f"{call.name} publishes or changes something on the forge")
+    if call.merges:
+        separate_sessions(decision, [(call.pr, "")], session, cwd, cfg)
     apply_mode(decision, cfg, titles, fixes)
     if cfg.problems:
         decision.reasons.append("config: " + "; ".join(cfg.problems))
@@ -904,3 +919,57 @@ def landed_findings(
                 f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
             )
     return lines, len(shas)
+
+
+def separate_sessions(
+    decision: Decision,
+    merges: list[tuple[int | None, str]],
+    session: str,
+    cwd: Path | None,
+    cfg: config_mod.Config,
+) -> None:
+    """REVIEW-13: in agent mode, with review.separate_sessions on, a merge is refused unless a
+    session other than the one that opened the request recorded a review of it; when no session
+    here opened it, a session other than the one merging. ``merges`` holds each merge's number
+    and branch (either may be empty; an empty branch means the current one)."""
+    if not (cfg.separate_sessions and cfg.agent_decides and merges):
+        return
+    titles = registry.titles()
+    fixes = registry.fixes()
+
+    def refuse(reason: str) -> None:
+        decision.add(
+            "deny",
+            "REVIEW-13",
+            f"{titles.get('REVIEW-13', 'REVIEW-13')}: {reason}",
+            fixes.get("REVIEW-13", ""),
+        )
+
+    if not session:
+        refuse("the hook got no session id, so it cannot tell who reviewed the change")
+        return
+    acts = record.read_acts(cwd) if cwd is not None else []
+    for pr, branch in merges:
+        if pr is None and not branch and cwd is not None:
+            branch = command_mod.current_branch(cwd) or ""
+        if pr is None:
+            opened = [a for a in acts if a.get("act") == "open" and a.get("branch") == branch]
+            pr = opened[-1].get("pr") if opened and isinstance(opened[-1].get("pr"), int) else None
+        if pr is None:
+            refuse("the merge names no pull request number the record knows; name it by number")
+            continue
+        branches = {a.get("branch") for a in acts if a.get("pr") == pr and a.get("branch")}
+        if branch:
+            branches.add(branch)
+
+        def about(entry: dict, pr: int = pr, branches: set = branches) -> bool:
+            return entry.get("pr") == pr or (
+                entry.get("pr") is None and entry.get("branch") in branches
+            )
+
+        authors = {a.get("session") for a in acts if a.get("act") == "open" and about(a)}
+        reviewers = {a.get("session") for a in acts if a.get("act") == "review" and about(a)}
+        others = reviewers - authors if authors else reviewers - {session}
+        if not others:
+            who = "the session that opened it" if authors else "this session"
+            refuse(f"pull request {pr} has no review recorded from a session other than {who}")

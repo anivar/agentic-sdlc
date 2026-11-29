@@ -599,6 +599,12 @@ class Facts:
     printed_variables: list[str] = field(default_factory=list)
     script: str = ""
     starts_run: bool = False
+    # A pull or merge request this gh or glab call opens, reviews or merges (REVIEW-13): the act,
+    # the request it names (a number, a URL or a branch; empty for the current branch) and the
+    # head branch a create names.
+    pr_act: str = ""
+    pr_target: str = ""
+    pr_head: str = ""
 
     @property
     def program(self) -> str:
@@ -1756,6 +1762,67 @@ def _collect_text_options(
             _text_file(facts, value)
 
 
+# Options of gh pr and glab mr that take a value, so the value is not read as the request.
+PR_VALUE_OPTIONS = {
+    "--body",
+    "-b",
+    "--body-file",
+    "-F",
+    "--title",
+    "-t",
+    "--subject",
+    "--author-email",
+    "--match-head-commit",
+    "--repo",
+    "-R",
+    "--head",
+    "-H",
+    "--base",
+    "-B",
+    "--description",
+    "-d",
+    "--message",
+    "-m",
+    "--source-branch",
+    "-s",
+    "--target-branch",
+    "--assignee",
+    "-a",
+    "--reviewer",
+    "-r",
+    "--label",
+    "-l",
+    "--milestone",
+    "-M",
+    "--sha",
+    "--squash-message",
+}
+GH_PR_ACTS = {"merge": "merge", "review": "review", "create": "open"}
+GLAB_MR_ACTS = {"merge": "merge", "approve": "review", "note": "review", "create": "open"}
+
+
+def _pr_facts(facts: Facts, acts: dict[str, str], verb: str, rest: list[str]) -> None:
+    act = acts.get(verb)
+    if not act:
+        return
+    facts.pr_act = act
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        index += 1
+        name, eq, value = token.partition("=")
+        if name in ("--head", "-H", "--source-branch", "-s"):
+            if not eq:
+                value = rest[index] if index < len(rest) else ""
+                index += 1
+            facts.pr_head = value.split(":")[-1]
+        elif token.startswith("-"):
+            if name in PR_VALUE_OPTIONS and not eq:
+                index += 1
+        elif not facts.pr_target and act != "open":
+            facts.pr_target = token
+
+
 def _classify_gh(facts: Facts, args: list[str]) -> None:
     facts.kind = "gh"
     if not args:
@@ -1781,6 +1848,8 @@ def _classify_gh(facts: Facts, args: list[str]) -> None:
             _collect_text_options(facts, args[1:], set(), set(), api=True)
         return
     verb = args[1] if len(args) > 1 else ""
+    if group == "pr":
+        _pr_facts(facts, GH_PR_ACTS, verb, args[2:])
     if verb in GH_WRITE.get(group, set()):
         facts.post = True
         facts.post_reason = f"gh {group} {verb}"
@@ -1821,6 +1890,8 @@ def _classify_glab(facts: Facts, args: list[str]) -> None:
             _collect_text_options(facts, args[1:], set(), set(), api=True)
         return
     verb = args[1] if len(args) > 1 else ""
+    if group == "mr":
+        _pr_facts(facts, GLAB_MR_ACTS, verb, args[2:])
     if verb in GLAB_WRITE.get(group, set()):
         facts.post = True
         facts.post_reason = f"glab {group} {verb}"
@@ -2016,3 +2087,16 @@ def parse_mcp(
                 call.head = value.split(":")[-1]
                 break
     return call
+
+
+PR_URL_RE = re.compile(r"/(?:pull|pulls|merge_requests)/(\d+)\b")
+
+
+def pr_number(target: str) -> int | None:
+    """The request number a gh or glab argument or a tool's output names: a number, a URL, or
+    !12 for GitLab; None for a branch name."""
+    value = target.strip().lstrip("#!")
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    match = PR_URL_RE.search(target)
+    return int(match.group(1)) if match else None
