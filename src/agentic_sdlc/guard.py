@@ -610,8 +610,11 @@ def new_host(facts: command_mod.Facts, cwd: Path | None) -> str:
 
 
 def shown_url(url: str) -> str:
-    """A remote as a reason may show it: without the credentials a URL can carry."""
-    return re.sub(r"//[^/@]*@", "//", url)[:120]
+    """A remote as a reason may show it: without the credentials a URL can carry in its user part
+    or its query."""
+    url = re.sub(r"//[^/@]*@", "//", url)
+    url = re.sub(r"^[^/@:\s]*:[^/@\s]*@", "", url)  # user:password@host:path
+    return re.sub(r"[?#].*", "", url, flags=re.DOTALL)[:120]
 
 
 def agent_branch_push(facts: command_mod.Facts, cfg: config_mod.Config) -> bool:
@@ -797,34 +800,172 @@ def decide_mcp(
 
 # Well under the shell hook's 30 seconds, which also cover the scan.
 STAGED_DIFF_SECONDS = 10
-# What a file named by `git add` in the same command may hold and still be read before the call.
-STAGE_FILES_LIMIT = 50
-STAGE_BYTES_LIMIT = 1024 * 1024
+# What the files named by `git add` in the same command may hold and still be read before the call.
+STAGE_FILES_LIMIT = 2000
+STAGE_BYTES_LIMIT = 20 * 1024 * 1024
+# How many of them are compared with the index whatever they hold, one git call each.
+STAGE_COMPARED = 50
+# A file above this is scanned only when it starts as text: git takes seconds to diff each 100 MB
+# of an archive, and the scan would leave the result out anyway.
+LARGE_BLOB = 5 * 1024 * 1024
 
 
-def staged_diff(cwd: Path) -> str | None:
-    """The staged change, or None when git could not give it, which must not read as clean."""
+@dataclass
+class Change:
+    """One file of a diff: its path, its content ids before (one per parent) and after."""
+
+    path: str
+    before: list[str]
+    after: str
+
+
+RAW_FLAGS = ("--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative")
+
+
+def _raw_changes(raw: str) -> dict[str, list[Change]]:
+    """The files of a ``--raw -z`` listing, by the commit whose \x01 line stands above them.
+    A submodule and a deleted file add no content here."""
+    out: dict[str, list[Change]] = {"": []}
+    commit = ""
+    fields = iter(raw.split("\0"))
+    for field_text in fields:
+        entry = field_text.lstrip("\n")
+        if entry.startswith("\x01"):
+            commit = entry[1:].strip()
+            out[commit] = []
+        elif entry.startswith(":"):
+            parents = len(entry) - len(entry.lstrip(":"))
+            words = entry[parents:].split()
+            path = next(fields, "")
+            mode, ids = words[parents], words[parents + 1 : 2 * parents + 2]
+            if mode != "160000" and not is_zero(ids[-1]):
+                out[commit].append(Change(path, ids[:-1], ids[-1]))
+    return out
+
+
+def _sizes(cwd: Path, changes: list[Change]) -> dict[str, int] | None:
+    """The size of every object the changes name that this repository holds. One that is absent, as
+    in a partial clone, is left out. None when git cannot say."""
+    ids = {i for c in changes for i in (*c.before, c.after) if not is_zero(i)}
+    if not ids:
+        return {}
+    check = ("cat-file", "--batch-check")
     code, out = gitcall.run(
-        cwd, "diff", "--cached", *gitcall.DIFF_FLAGS, timeout=STAGED_DIFF_SECONDS
+        cwd, *check, timeout=STAGED_DIFF_SECONDS, stdin="".join(f"{i}\n" for i in sorted(ids))
     )
-    if code == 0:
-        return out
-    return "" if config_mod.git_common_dir(cwd) is None else None
+    if code != 0:
+        # An older git fetches an absent object of a partial clone here, which is not allowed;
+        # listing what is present never does.
+        code, out = gitcall.run(
+            cwd, *check, "--batch-all-objects", "--unordered", timeout=STAGED_DIFF_SECONDS
+        )
+    if code != 0:
+        return None
+    known: dict[str, int] = {}
+    for line in out.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[0] in ids and words[2].isdecimal():
+            known[words[0]] = int(words[2])
+    return known
+
+
+def _added(
+    cwd: Path, changes: list[Change], sizes: dict[str, int], timeout: float, *diff: str
+) -> str | None:
+    """The lines the changes add, from the diff command given; None when git cannot give them.
+    New content this repository does not hold came from the remote of a partial clone and was not
+    written here. When only the old content is absent, the whole new file counts as added."""
+    kept: list[str] = []
+    whole: list[str] = []
+    for change in changes:
+        size = sizes.get(change.after)
+        if size is None:
+            continue
+        if size > LARGE_BLOB and not text.is_text(
+            gitcall.head(cwd, "cat-file", "blob", change.after).replace("\0", "")
+        ):
+            continue
+        absent = any(i not in sizes for i in change.before if not is_zero(i))
+        if absent or "\ufffd" in change.path:  # a name git would not find again
+            whole.append(change.after)
+        else:
+            kept.append(change.path)
+    if len(kept) == len(changes):
+        calls = [[]]
+    else:
+        specs = [f":(top,literal){path}" for path in kept]
+        calls = [["--", *specs[i : i + 200]] for i in range(0, len(specs), 200)]
+    parts: list[str] = []
+    for paths in calls:
+        code, out = gitcall.run(cwd, *diff, *paths, timeout=timeout)
+        if code != 0:
+            return None
+        parts.append(text.added_lines(out))
+    for blob in whole:
+        code, out = gitcall.run(cwd, "cat-file", "blob", blob, timeout=timeout)
+        if code != 0:
+            return None
+        content = out.replace("\0", "")
+        if text.is_text(content):
+            parts.append(content)
+    return "\n".join(part for part in parts if part)
+
+
+def _staged_lines(cwd: Path, *base: str) -> str | None:
+    code, raw = gitcall.run(cwd, "diff", "--cached", *RAW_FLAGS, *base, timeout=STAGED_DIFF_SECONDS)
+    if code != 0:
+        return None
+    changes = _raw_changes(raw)[""]
+    sizes = _sizes(cwd, changes)
+    if sizes is None:
+        return None
+    if not changes:
+        return ""
+    return _added(
+        cwd,
+        changes,
+        sizes,
+        STAGED_DIFF_SECONDS,
+        *("diff", "--cached", *gitcall.DIFF_FLAGS, *base),
+    )
+
+
+def staged_lines(cwd: Path) -> str | None:
+    """The lines the staged change adds, or None when git could not give them, which must not
+    read as clean. While a merge is concluded, the lines the merged branch already has are left
+    out: they are its history, not this change."""
+    added = _staged_lines(cwd)
+    if added is None:
+        return "" if config_mod.git_common_dir(cwd) is None else None
+    code, merged = gitcall.run(cwd, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+    if code != 0 or not added:
+        return added
+    other = _staged_lines(cwd, merged.strip())
+    if other is None:
+        return None
+    ours = set(other.split("\n"))
+    return "\n".join(line for line in added.split("\n") if line in ours)
 
 
 def staged_secret_findings(
-    cwd: Path, cfg: config_mod.Config, extra: str = ""
+    cwd: Path, cfg: config_mod.Config, extra: str | None = ""
 ) -> list[text.Finding]:
     """SECRET-1 over the lines the staged change adds, and over ``extra``, the lines the same
     command is about to stage. A change that cannot be read is a finding, not a pass."""
-    diff = staged_diff(cwd)
-    if diff is None:
+    if extra is None:
+        unread = (
+            "the command stages more than can be read before it commits; stage in one call and "
+            "commit in the next"
+        )
+        return [text.Finding("SECRET-1", unread, 0, "value withheld")]
+    lines = staged_lines(cwd)
+    if lines is None:
         unread = (
             "the staged change could not be read, so it was not scanned (git failed or took over "
             f"{STAGED_DIFF_SECONDS} s; commit less at a time, or list it as a held call)"
         )
         return [text.Finding("SECRET-1", unread, 0, "value withheld")]
-    added = "\n".join(part for part in (text.added_lines(diff), extra) if part)
+    added = "\n".join(part for part in (lines, extra) if part)
     findings = text.secret_findings(added, cfg.extra_secret_patterns)
     if cfg.scanner == "trufflehog" and not findings:
         external = trufflehog_scan(added)
@@ -833,35 +974,77 @@ def staged_secret_findings(
     return findings
 
 
-def about_to_stage(parsed: command_mod.Parsed, where: Path) -> str:
-    """The new lines of the files a ``git add <path>`` in the same command stages before its
-    commit runs: the index does not hold them yet. A file the command itself writes does not
-    exist yet either; the check after the commit reads that one. No git filter runs."""
-    operands: list[str] = []
-    for facts in parsed.commands:
-        if facts.kind == "git-add" and (facts.workdir or where) == where and "add" in facts.tokens:
-            rest = facts.tokens[facts.tokens.index("add") + 1 :]
-            operands += [t for t in rest if t and not t.startswith("-")]
+def _same_checkout(one: Path, other: Path) -> bool:
+    if one == other:
+        return True
+    tops = [gitcall.run(where, "rev-parse", "--show-toplevel") for where in (one, other)]
+    return tops[0][0] == 0 and tops[0] == tops[1]
+
+
+def _named_files(facts: command_mod.Facts, folder: Path) -> list[str]:
+    """The files a ``git add <path>`` stages, or a ``git commit <path>`` commits, as paths under
+    ``folder``. A commit message that happens to name a file only adds a file to the scan."""
+    verbs = ("commit",) if facts.is_commit else ("add", "stage")
+    start = next((i for i, t in enumerate(facts.tokens) if t in verbs), None)
+    if start is None:
+        return []
+    rest = [t for t in facts.tokens[start + 1 :] if t]
+    operands = [t for t in rest if not t.startswith("-")]
+    which = ["-c"]
+    if facts.is_commit:
+        operands = [t for t in operands if len(t) < 4096 and _names_path(folder, t)]
+    else:
+        forced = "--force" in rest or any(re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", t) for t in rest)
+        which = ["-c", "-o"] if forced else ["-c", "-o", "--exclude-standard"]
     if not operands:
-        return ""
-    code, listed = gitcall.run(
-        where, "ls-files", "-z", "-co", "--exclude-standard", "--", *operands
-    )
-    if code != 0:
-        return ""
+        return []
+    code, listed = gitcall.run(folder, "ls-files", "-z", *which, "--", *operands)
+    return list(dict.fromkeys(filter(None, listed.split("\0")))) if code == 0 else []
+
+
+def _names_path(folder: Path, word: str) -> bool:
+    if any(c in word for c in "*?["):
+        return "\n" not in word and " " not in word
+    try:
+        return (folder / word).exists()
+    except (OSError, ValueError):
+        return False
+
+
+def about_to_stage(parsed: command_mod.Parsed, where: Path) -> str | None:
+    """The new lines of the files the same command stages before its commit runs, or names on the
+    commit itself: the index does not hold them yet. None when they are too many to read. A file
+    the command itself writes does not exist yet either; the check after the commit reads that
+    one. No git filter runs."""
+    files: list[tuple[Path, str]] = []
+    for facts in parsed.commands:
+        folder = facts.workdir or where
+        if facts.kind != "git-add" and not facts.is_commit:
+            continue
+        if _same_checkout(folder, where):
+            files += [(folder, name) for name in _named_files(facts, folder)]
     out: list[str] = []
-    for name in list(dict.fromkeys(filter(None, listed.split("\0"))))[:STAGE_FILES_LIMIT]:
-        path = where / name
+    budget = STAGE_BYTES_LIMIT
+    for count, (folder, name) in enumerate(dict.fromkeys(files)):
+        path = folder / name
         try:
-            if path.is_symlink() or path.stat().st_size > STAGE_BYTES_LIMIT:
+            if path.is_symlink() or not path.is_file():
                 continue
-            content = path.read_bytes().decode("utf-8", errors="replace").replace("\0", "")
+            with path.open("rb") as handle:
+                start = handle.read(65536)
+                if not text.is_text(start.decode("utf-8", errors="replace").replace("\0", "")):
+                    continue
+                budget -= path.stat().st_size
+                if budget < 0 or count >= STAGE_FILES_LIMIT:
+                    return None
+                raw = start + handle.read()
         except (OSError, ValueError):
             continue
-        if not text.is_text(content):
+        content = raw.decode("utf-8", errors="replace").replace("\0", "")
+        if count >= STAGE_COMPARED and not text.secret_findings(content):
             continue
         # `./` makes the path relative to the directory, as ls-files printed it.
-        _code, before = gitcall.run(where, "cat-file", "blob", f":./{name}")
+        _code, before = gitcall.run(folder, "cat-file", "blob", f":./{name}")
         known = set(before.replace("\0", "").split("\n"))
         out += [line for line in content.split("\n") if line not in known]
     return "\n".join(out)
@@ -982,10 +1165,10 @@ class ScanError(Exception):
 
 def landed_commits(cwd: Path, updates: list[tuple[str, str, str]]) -> list[str] | None:
     """The commits a reference transaction is about to make reachable from a local branch for
-    the first time: each new branch tip, minus everything a branch, here or on a remote, already
-    reaches. A fetched branch, a reset to a remote branch or a new branch at an existing one adds
-    none. HEAD and tags do not count as reached: a rebase commits on a detached HEAD, and a tag
-    can be put on an unchecked commit first. None when there are more than LANDED_LIMIT."""
+    the first time: each new branch tip, minus everything a branch, here or on a remote, or a tag
+    already reaches. A fetched branch, a reset to a remote branch or a new branch at a release tag
+    adds none. HEAD does not count as reached: a rebase commits on a detached HEAD. A tag put on an
+    unchecked commit is left to the push check. None when there are more than LANDED_LIMIT."""
     tips = [
         new
         for _old, new, ref in updates
@@ -993,15 +1176,17 @@ def landed_commits(cwd: Path, updates: list[tuple[str, str, str]]) -> list[str] 
     ]
     if not tips:
         return []
-    return _new_commits(cwd, *tips, "--not", "--branches", "--remotes")
+    return _new_commits(cwd, *tips, "--not", "--branches", "--remotes", "--tags")
 
 
-def pushed_commits(cwd: Path, pushes: list[tuple[str, str]]) -> list[str] | None:
+def pushed_commits(cwd: Path, pushes: list[tuple[str, str]]) -> tuple[list[str], set[str]] | None:
     """The commits a push sends that no remote branch known here holds, from (local sha, remote
-    sha) pairs. None when there are more than LANDED_LIMIT."""
+    sha) pairs, and those of them that may be old history: a tag reaches them, or no remote branch
+    is known at all. git does not say offline which tags a remote has, or what an unknown remote
+    holds. None when there are more than LANDED_LIMIT."""
     tips = [local for local, _remote in pushes if HEX_SHA_RE.match(local) and not is_zero(local)]
     if not tips:
-        return []
+        return [], set()
     known = [
         remote
         for _local, remote in pushes
@@ -1009,25 +1194,50 @@ def pushed_commits(cwd: Path, pushes: list[tuple[str, str]]) -> list[str] | None
         and not is_zero(remote)
         and gitcall.run(cwd, "cat-file", "-e", remote + "^{commit}")[0] == 0
     ]
-    return _new_commits(cwd, *tips, "--not", "--remotes", *known)
+    shas = _new_commits(cwd, *tips, "--not", "--remotes", *known)
+    if shas is None:
+        return None
+    if not known:
+        code, refs = gitcall.run(cwd, "for-each-ref", "--count=1", "refs/remotes")
+        if code == 0 and not refs.strip():
+            return shas, set(shas)
+    untagged = _new_commits(cwd, *tips, "--not", "--remotes", "--tags", *known) if shas else []
+    return shas, set(shas) - set(untagged or [])
 
 
-def commit_findings(cwd: Path, shas: list[str], cfg: config_mod.Config) -> list[str]:
+def commit_findings(
+    cwd: Path, shas: list[str], cfg: config_mod.Config, limit: int | None = None
+) -> list[str]:
     """ATTR-1, ATTR-2 and SECRET-1 over commits, one line per finding. A merge is read as the
-    lines no parent has. Raises ScanError when a commit cannot be read."""
+    lines no parent has. Raises ScanError when a commit cannot be read, or its files hold more
+    than ``limit`` bytes."""
     lines: list[str] = []
+    changes: dict[str, list[Change]] = {}
+    sizes: dict[str, int] | None = {}
+    if shas and cfg.scan_staged:
+        code, raw = gitcall.run(
+            cwd, "show", "--format=%x01%H", *RAW_FLAGS, "-c", *shas, timeout=SCAN_SECONDS
+        )
+        changes = _raw_changes(raw)
+        sizes = _sizes(cwd, [c for of_one in changes.values() for c in of_one])
+        if code != 0 or sizes is None:
+            raise ScanError("git could not read the new commits, so they were not scanned")
     for sha in shas:
         code, message = gitcall.run(cwd, "log", "-1", "--format=%B", sha, timeout=SCAN_SECONDS)
-        diff = ""
-        if code == 0 and cfg.scan_staged:
-            code, diff = gitcall.run(
-                cwd, "show", "--format=", "-c", *gitcall.DIFF_FLAGS, sha, timeout=SCAN_SECONDS
-            )
         if code != 0:
             raise ScanError(f"git could not read commit {sha[:7]}, so it was not scanned")
         for finding in text.attribution_findings(message, cfg):
             lines.append(f"{finding.rule} {sha[:7]}: {finding.describe()}")
-        for finding in text.secret_findings(text.added_lines(diff), cfg.extra_secret_patterns):
+        files = changes.get(sha, [])
+        if not files:
+            continue
+        if limit is not None and sum(sizes.get(c.after, 0) for c in files) > limit:
+            raise ScanError(f"commit {sha[:7]} is too large to scan here, so it was not scanned")
+        show = ("show", "--format=", "-c", *gitcall.DIFF_FLAGS, sha)
+        added = _added(cwd, files, sizes, SCAN_SECONDS, *show)
+        if added is None:
+            raise ScanError(f"git could not read commit {sha[:7]}, so it was not scanned")
+        for finding in text.secret_findings(added, cfg.extra_secret_patterns):
             lines.append(
                 f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
             )
@@ -1046,11 +1256,20 @@ def landed_findings(
 
 def pushed_findings(
     cwd: Path, pushes: list[tuple[str, str]], cfg: config_mod.Config
-) -> tuple[list[str], int | None]:
+) -> tuple[list[str], list[str], int | None]:
     """The same check over the commits a push sends. A program that writes commits through a
-    library (GitPython, an MCP git server) runs no git hook when it commits; its push does."""
-    shas = pushed_commits(cwd, pushes)
-    return ([], None) if shas is None else (commit_findings(cwd, shas, cfg), len(shas))
+    library (GitPython, an MCP git server) runs no git hook when it commits; its push does.
+    Returns what refuses the push, what only warns (attribution in commits that may be old
+    history, which nobody should have to rewrite), and the number of commits checked."""
+    sent = pushed_commits(cwd, pushes)
+    if sent is None:
+        return [], [], None
+    shas, old = sent
+    refused = commit_findings(cwd, [s for s in shas if s not in old], cfg)
+    warned: list[str] = []
+    for line in commit_findings(cwd, [s for s in shas if s in old], cfg):
+        (refused if line.startswith("SECRET-1") else warned).append(line)
+    return refused, warned, len(shas)
 
 
 # PowerShell ---------------------------------------------------------------------------------

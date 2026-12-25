@@ -159,8 +159,8 @@ def test_a_staged_change_that_cannot_be_read_is_refused(
 ):
     real = gitcall.run
 
-    def slow(cwd: Path, *args: str, timeout: float = 5) -> tuple[int, str]:
-        return (gitcall.FAILED, "") if args[0] == "diff" else real(cwd, *args, timeout=timeout)
+    def slow(cwd: Path, *args: str, **options) -> tuple[int, str]:
+        return (gitcall.FAILED, "") if args[0] == "diff" else real(cwd, *args, **options)
 
     monkeypatch.setattr(gitcall, "run", slow)
     decision = guard.decide('git commit -m "Fix"', repo, NO_SCANNER)
@@ -181,6 +181,131 @@ def test_a_key_staged_by_the_same_command_is_found(repo: Path):
     assert "SECRET-1" not in decision.rules  # the key is not new in this commit
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git commit -m 'Add k' k.txt",
+        "git stage k.txt && git commit -m 'Add k'",
+        "git add -f ignored.log && git commit -m 'Add log'",
+        "git -C sub add ../k.txt && git commit -m 'Add k'",
+        "git add many && git commit -m 'Add many'",
+    ],
+)
+def test_every_way_to_stage_in_the_same_command_is_read(repo: Path, command: str):
+    (repo / "sub").mkdir()
+    (repo / "many").mkdir()
+    for number in range(60):
+        (repo / "many" / f"{number:02}.txt").write_text("x\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (repo / "k.txt").write_text("x\n", encoding="utf-8")
+    git(repo, "add", ".gitignore", "k.txt")
+    git(repo, "commit", "-q", "-m", "Base")
+    assert "SECRET-1" not in guard.decide(command, repo, NO_SCANNER).rules
+    for name in ("k.txt", "ignored.log", "many/59.txt"):
+        (repo / name).write_text(TOKEN + "\n", encoding="utf-8")
+    assert "SECRET-1" in guard.decide(command, repo, NO_SCANNER).rules
+    assert "SECRET-1" not in guard.decide("git commit -m 'About sub'", repo, NO_SCANNER).rules
+
+
+def test_more_than_can_be_read_is_staged_first(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(guard, "STAGE_BYTES_LIMIT", 10)
+    (repo / "a.txt").write_text("a long line of text\n", encoding="utf-8")
+    decision = guard.decide("git add a.txt && git commit -m 'Add a'", repo, NO_SCANNER)
+    assert decision.permission == "deny" and "stage in one call" in decision.reason
+
+
+def test_configuration_cannot_narrow_what_the_scan_reads(repo: Path):
+    root = git(repo, "rev-list", "--max-parents=0", "HEAD")
+    (repo / "sub").mkdir()
+    (repo / "k.txt").write_text(TOKEN, encoding="utf-8")
+    git(repo, "add", "k.txt")
+    git(repo, "config", "diff.relative", "true")
+    git(repo, "config", "log.showRoot", "false")
+    assert guard.staged_secret_findings(repo / "sub", NO_SCANNER)
+    git(repo, "commit", "-q", "--amend", "-m", f"Root\n\n{TRAILER}")
+    bad = git(repo, "rev-parse", "HEAD")
+    git(repo, "replace", "-f", bad, root)
+    found = " ".join(guard.commit_findings(repo, [bad], NO_SCANNER))
+    assert "ATTR-1" in found and "SECRET-1" in found
+
+
+def test_a_merge_does_not_answer_for_the_lines_it_brings(repo: Path):
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "README.md").write_text("# side\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "Side")
+    git(repo, "checkout", "-q", "main")
+    (repo / "README.md").write_text("# main\n", encoding="utf-8")
+    (repo / "fixture.txt").write_text(TOKEN + "\n", encoding="utf-8")
+    git(repo, "add", "fixture.txt", "README.md")
+    git(repo, "commit", "-q", "-m", "Main")
+    git(repo, "checkout", "-q", "side")
+    git(repo, "merge", "-q", "--no-commit", "-s", "ours", "main")
+    git(repo, "checkout", "main", "--", "fixture.txt")
+    assert guard.staged_secret_findings(repo, NO_SCANNER) == []
+    (repo / "README.md").write_text(TOKEN[:-1] + "9\n", encoding="utf-8")
+    git(repo, "add", "README.md")
+    assert len(guard.staged_secret_findings(repo, NO_SCANNER)) == 1
+
+
+def test_content_a_partial_clone_does_not_hold_is_not_an_error(repo: Path):
+    """The absent blobs came from the remote; what was written here is present and scanned."""
+    (repo / "old.txt").write_text("one\n", encoding="utf-8")
+    git(repo, "add", "old.txt")
+    git(repo, "commit", "-q", "-m", "Old")
+    (repo / "old.txt").write_text("two\n", encoding="utf-8")
+    (repo / "far.txt").write_text("far\n", encoding="utf-8")
+    git(repo, "add", "old.txt", "far.txt")
+    git(repo, "commit", "-q", "-m", "Far")
+    for spec in ("HEAD~1:old.txt", "HEAD:far.txt"):
+        blob = git(repo, "rev-parse", spec)
+        (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    git(repo, "reset", "-q", "--soft", "HEAD~1")
+    assert guard.staged_secret_findings(repo, NO_SCANNER) == []
+    (repo / "k.txt").write_text(TOKEN, encoding="utf-8")
+    git(repo, "add", "k.txt")
+    assert len(guard.staged_secret_findings(repo, NO_SCANNER)) == 1
+
+
+def test_a_partial_clone_can_squash(tmp_path: Path):
+    source, clone = tmp_path / "s", tmp_path / "c"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "config", "uploadpack.allowFilter", "true")
+    for number in range(3):
+        (source / "a.txt").write_text(f"line {number}\n", encoding="utf-8")
+        (source / f"f{number}.txt").write_text(f"file {number}\n", encoding="utf-8")
+        git(source, "add", ".")
+        git(source, "commit", "-q", "-m", f"Commit {number}")
+    git(tmp_path, "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), "c")
+    git(clone, "read-tree", "HEAD")
+    git(clone, "reset", "-q", "--soft", "HEAD~2")
+    assert guard.staged_secret_findings(clone, NO_SCANNER) == []
+    git(clone, "commit", "-q", "-m", "Squash")
+    squashed = git(clone, "rev-parse", "HEAD")
+    assert guard.commit_findings(clone, [squashed], NO_SCANNER) == []
+
+
+def test_a_large_archive_is_not_diffed_and_a_large_text_is(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(guard, "LARGE_BLOB", 1000)
+    (repo / "a.bin").write_bytes(bytes(range(256)) * 40)
+    git(repo, "add", "a.bin")
+    calls: list[tuple[str, ...]] = []
+    real = gitcall.run
+
+    def spy(cwd: Path, *args: str, **options) -> tuple[int, str]:
+        calls.append(args)
+        return real(cwd, *args, **options)
+
+    monkeypatch.setattr(gitcall, "run", spy)
+    assert guard.staged_secret_findings(repo, NO_SCANNER) == []
+    assert not any("--text" in args for args in calls)
+    (repo / "a.txt").write_text("line\n" * 1000 + TOKEN, encoding="utf-8")
+    git(repo, "add", "a.txt")
+    assert len(guard.staged_secret_findings(repo, NO_SCANNER)) == 1
+
+
 # Commits no commit-time hook saw -------------------------------------------------------------
 
 
@@ -197,12 +322,34 @@ def test_commits_made_on_a_detached_head_or_a_tag_are_checked(
     git(repo, "commit", "-q", "--allow-empty", "-m", f"Note\n\n{TRAILER}")
     detached = git(repo, "rev-parse", "HEAD")
     assert landed(repo, detached, monkeypatch) == 1
-    git(repo, "tag", "t")
+    assert "git fetch origin" in capsys.readouterr().err
     git(repo, "checkout", "-q", "main")
     assert landed(repo, detached, monkeypatch) == 1
     assert landed(repo, git(repo, "rev-parse", "main"), monkeypatch) == 0
     git(repo, "update-ref", "refs/remotes/origin/x", detached)
     assert landed(repo, detached, monkeypatch) == 0  # a remote branch already holds it
+
+
+def test_a_branch_at_a_tag_lands_and_its_push_is_still_scanned(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    """A release tag's history is not the committer's to rewrite, so its attribution only warns;
+    a key in it never leaves."""
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-q", "--detach")
+    git(repo, "commit", "-q", "--allow-empty", "-m", f"Note\n\n{TRAILER}")
+    git(repo, "tag", "v2")
+    tagged = git(repo, "rev-parse", "HEAD")
+    assert landed(repo, tagged, monkeypatch) == 0
+    assert push(repo, f"refs/heads/fix {tagged} refs/heads/fix {ZERO}", monkeypatch) == 0
+    assert "ATTR-1" in capsys.readouterr().err
+    (repo / "k.txt").write_text(TOKEN, encoding="utf-8")
+    git(repo, "add", "k.txt")
+    git(repo, "commit", "-q", "-m", "Add k")
+    git(repo, "tag", "v3")
+    keyed = git(repo, "rev-parse", "HEAD")
+    assert push(repo, f"refs/heads/fix {keyed} refs/heads/fix {ZERO}", monkeypatch) == 1
+    assert "SECRET-1" in capsys.readouterr().out
 
 
 def test_a_commit_git_cannot_read_is_refused(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys):
@@ -224,6 +371,10 @@ def test_the_push_check_reads_the_commits_no_hook_saw(
     bad = git(repo, "rev-parse", "HEAD")
     assert push(repo, f"refs/heads/w {bad} refs/heads/w {base}", monkeypatch) == 1
     assert "ATTR-1" in capsys.readouterr().out
+    # Nothing is known of the remote: this may be all of an old history.
+    assert push(repo, f"refs/heads/w {bad} refs/heads/w {ZERO}", monkeypatch) == 0
+    assert "ATTR-1" in capsys.readouterr().err
+    git(repo, "update-ref", "refs/remotes/origin/main", base)
     assert push(repo, f"refs/heads/w {bad} refs/heads/w {ZERO}", monkeypatch) == 1
     git(repo, "commit", "-q", "--allow-empty", "-m", "Clean")
     clean = git(repo, "rev-parse", "HEAD")

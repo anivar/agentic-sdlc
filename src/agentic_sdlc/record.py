@@ -4,7 +4,8 @@ is kept whatever the repository says.
 
 The record is the witness for a rollout: with ``record.shadow`` a team sees what the hook
 would have decided before it refuses anything. It never stores the command text, only its
-hash, so a secret typed into a command cannot end up in the record.
+hash, and a reason that quotes a part of it is redacted (text.redact), so a key typed into a
+command does not end up in the record.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import text
 
 RECORD_NAME = "decisions.jsonl"
 ALWAYS_RECORDED = frozenset({"AGENT-1", "RUN-4"})
@@ -123,7 +125,7 @@ def entry(
         "mode": mode,
         "decision": decision,
         "rules": rules,
-        "reasons": reasons,
+        "reasons": [text.redact(reason) for reason in reasons],
         "command_sha256": command_digest(command),
         "kinds": kinds,
         "ms": round(ms, 2),

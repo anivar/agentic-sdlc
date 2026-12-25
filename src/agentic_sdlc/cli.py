@@ -901,7 +901,7 @@ def cmd_check_push(args: argparse.Namespace) -> int:
             )
             problems += 1
     try:
-        findings, checked = guard.pushed_findings(where, pushes, cfg)
+        findings, warnings, checked = guard.pushed_findings(where, pushes, cfg)
     except guard.ScanError as exc:
         print(f"agentic-sdlc: {exc}; the push is refused")
         return 1
@@ -913,6 +913,11 @@ def cmd_check_push(args: argparse.Namespace) -> int:
         )
     for finding in findings:
         print(text.printable(f"agentic-sdlc {finding}"))
+    for warning in warnings[:10]:
+        print(
+            text.printable(f"agentic-sdlc warning, not refused, in older history: {warning}"),
+            file=sys.stderr,
+        )
     return 1 if problems or findings else 0
 
 
@@ -945,7 +950,8 @@ def cmd_check_landed(args: argparse.Namespace) -> int:
         print(
             "agentic-sdlc: the branch update was refused, so the commit did not land. Fix the "
             "message or remove the literal and commit again; the hooks that --no-verify skips "
-            "do not cover this check",
+            "do not cover this check. If the commits are someone else's, fetch them into a "
+            "remote-tracking branch first (git fetch origin), then update the local branch",
             file=sys.stderr,
         )
     return 1 if findings else 0
@@ -983,10 +989,11 @@ def hook_script(name: str, cli: Path) -> str:
     )
 
 
-def _git_path(repo: Path, what: str) -> Path | None:
-    # Not through gitcall: it answers with the hooks folder it was told to ignore.
+def _git_path(repo: Path, *what: str) -> Path | None:
+    # Not through gitcall: it answers with the hooks folder it was told to ignore, and refuses a
+    # bare repository, which a person may name here. rev-parse runs no program.
     result = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--git-path", what],
+        ["git", "-c", "core.fsmonitor=false", "-C", str(repo), "rev-parse", *what],
         capture_output=True,
         encoding="utf-8",
         errors="surrogateescape",
@@ -999,13 +1006,13 @@ def _git_path(repo: Path, what: str) -> Path | None:
 
 
 def hooks_dir(repo: Path) -> Path | None:
-    return _git_path(repo, "hooks")
+    return _git_path(repo, "--git-path", "hooks")
 
 
 def cmd_hooks(args: argparse.Namespace) -> int:
     repo = Path(args.dir).resolve()
     target = hooks_dir(repo)
-    common = config_mod.git_common_dir(repo)
+    common = _git_path(repo, "--git-common-dir")
     if target is None or common is None:
         print(f"hooks: {repo} is not a git repository")
         return 1

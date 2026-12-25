@@ -238,7 +238,7 @@ def test_every_git_call_ignores_the_programs_a_repository_names(repo: Path, monk
     for argv, env in calls:
         assert argv[1 : 1 + len(gitcall.HARDENING)] == list(gitcall.HARDENING)
         assert env["GIT_NO_LAZY_FETCH"] == "1"
-        if "diff" in argv:
+        if "diff" in argv and "--raw" not in argv:
             assert {"--no-textconv", "--no-ext-diff", "--text"} <= set(argv)
 
 
@@ -350,3 +350,63 @@ def test_stop_spares_a_group_of_another_session(repo: Path):
         assert runs._group_exists(leader.pid)
     finally:
         os.killpg(leader.pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push 'https://h.example/r?private_token=KEY' main",
+        "git push user:KEY@h.example:o/r main",
+        "git push origin KEY",
+        "gh KEY foo",
+        "cat .env.KEY",
+    ],
+)
+def test_a_key_in_a_command_is_not_shown_or_recorded(repo: Path, monkeypatch, capsys, command: str):
+    key = "ghp_" + "a1B2" * 9
+    monkeypatch.setenv("AGENTIC_SDLC_RECORD", "1")
+    event = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command.replace("KEY", key)},
+        "cwd": str(repo),
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    hook.main([])
+    shown = capsys.readouterr()
+    kept = (repo / ".git" / "agentic-sdlc" / "decisions.jsonl").read_text(encoding="utf-8")
+    assert kept and key not in kept + shown.out + shown.err
+
+
+def test_a_commit_too_large_to_scan_is_said_and_its_message_still_read(
+    repo: Path, monkeypatch, capsys
+):
+    monkeypatch.setattr(hook, "POST_SCAN_BYTES", 10)
+    (repo / "a.txt").write_text("a long line of text\n", encoding="utf-8")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-q", "-m", "Add a")
+    event = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m 'Add a'"},
+        "cwd": str(repo),
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    assert hook.main(["--post"]) == 0
+    assert "too large to scan" in capsys.readouterr().out
+    git(repo, "commit", "-q", "--amend", "-m", "Add a\n\nCo-Authored-By: " + "Claude <a@b.c>")
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    assert hook.main(["--post"]) == 2
+
+
+def test_the_hooks_install_into_a_bare_repository_a_person_names(tmp_path: Path, capsys):
+    git(tmp_path, "init", "-q", "--bare", "b.git")
+    assert cli.main(["hooks", "status", "--dir", str(tmp_path / "b.git")]) == 0
+
+
+def test_the_launcher_does_not_run_the_repository_hooks(repo: Path, tmp_path: Path):
+    planted = repo / ".git" / "hooks" / "post-checkout"
+    planted.parent.mkdir(exist_ok=True)
+    planted.write_text(f"#!/bin/sh\ntouch '{tmp_path}/ran'\n", encoding="utf-8")
+    planted.chmod(0o755)
+    made = runs._git(repo, "worktree", "add", "-q", "-b", "w", str(tmp_path / "w"))
+    assert made.returncode == 0 and not (tmp_path / "ran").exists()
+    assert "core.hooksPath=/dev/null" in made.args

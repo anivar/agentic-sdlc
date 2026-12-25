@@ -216,6 +216,17 @@ def secret_findings(text: str, extra_patterns: Iterable[str] = ()) -> list[Findi
     return findings
 
 
+def redact(value: str, extra_patterns: Iterable[str] = ()) -> str:
+    """A reason as it may be shown or recorded: a branch, a URL or a file name in it can hold a
+    key, so every match of a SECRET-1 pattern is withheld."""
+    for pattern in (*(pattern for _name, pattern in SECRET_PATTERNS), *extra_patterns):
+        try:
+            value = re.sub(pattern, "[withheld]", value)
+        except re.error:
+            continue
+    return value
+
+
 FENCE_LINE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 

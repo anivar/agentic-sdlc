@@ -83,7 +83,7 @@
           {
             "type": "command",
             "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
-            "timeout": 10,
+            "timeout": 30,
             "statusMessage": "agentic-sdlc: checking what the command left behind"
           }
         ]

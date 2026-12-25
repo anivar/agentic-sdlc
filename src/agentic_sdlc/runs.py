@@ -474,6 +474,9 @@ def _save(file: Path, record: dict) -> None:
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    """git for the launcher, which writes a worktree: the repository's own hooks and file system
+    monitor do not run. Its checkout filters do, or the files would be wrong (Git LFS)."""
+    quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
     return subprocess.run(
-        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+        ["git", *quiet, "-C", str(cwd), *args], capture_output=True, text=True, check=False
     )

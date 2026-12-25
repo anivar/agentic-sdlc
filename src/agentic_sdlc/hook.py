@@ -74,6 +74,8 @@ SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
 UPLOAD_TOOLS = {"Artifact", "SendUserFile", "Projects"}
 UPLOAD_KEYS = {"file_path", "local_path", "path", "paths", "files", "file_paths"}
 RECENT_COMMIT_SECONDS = 300
+# What the check after a commit reads inside its time limit.
+POST_SCAN_BYTES = 50 * 1024 * 1024
 
 
 class Call:
@@ -87,6 +89,7 @@ class Call:
         self.cwd: Path = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
         self.mode: str = event.get("permission_mode") or ""
         self.event: dict = event
+        self.notice = ""  # what the check after the call could not do
 
     @property
     def takes_ask(self) -> bool:
@@ -401,6 +404,7 @@ def settle(
     a person (record.must_record), then return it the way the
     permission mode can take it: nothing for allow or shadow, a blocking error where no prompt
     is possible, the JSON decision otherwise."""
+    decision.reasons = [text.redact(r, cfg.extra_secret_patterns) for r in decision.reasons]
     if cfg.recording or record.must_record(decision.rules):
         try:
             record.append(
@@ -454,21 +458,24 @@ def tell_agent(call: Call) -> None:
     said for any other call, or to an agent that cannot take the context (Codex)."""
     if not call.takes_ask:
         return
+    rules: list[str] = []
     try:
         rules = [r for r in record.pop_note(call.cwd, call.note_key) if r != "AGENT-1"]
     except Exception as exc:  # noqa: BLE001 - a note must never fail the call
         report_error(exc)
-        return
-    if not rules:
+    said = [call.notice] if call.notice else []
+    if rules:
+        said.append(
+            f"agentic-sdlc: {', '.join(rules)} would have asked a person about this call. "
+            "You decided it (AGENT-1), and the decision record keeps it. Name it among "
+            "your decisions when you report."
+        )
+    if not said:
         return
     payload = {
         "hookSpecificOutput": {
             "hookEventName": "PostToolUse",
-            "additionalContext": (
-                f"agentic-sdlc: {', '.join(rules)} would have asked a person about this call. "
-                "You decided it (AGENT-1), and the decision record keeps it. Name it among "
-                "your decisions when you report."
-            ),
+            "additionalContext": " ".join(said),
         }
     }
     sys.stdout.write(json.dumps(payload))
@@ -534,17 +541,18 @@ def after_bash(call: Call) -> int:
                 return 0  # the commit did not land, or HEAD is an older commit
         findings = text.attribution_findings(guard.head_message(where), cfg)
         landed = guard.head_sha(where)
-        secrets = [
-            line
-            for line in guard.commit_findings(where, [landed] if landed else [], cfg)
-            if line.startswith("SECRET-1")
-        ]
+        secrets: list[str] = []
+        try:
+            lines = guard.commit_findings(where, [landed] if landed else [], cfg, POST_SCAN_BYTES)
+            secrets = [line for line in lines if line.startswith("SECRET-1")]
+        except guard.ScanError as exc:
+            call.notice = f"agentic-sdlc: {exc} for key-shaped literals (SECRET-1)."
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
         return 0
     if not findings and not secrets:
         return 0
-    described = "; ".join([f.describe() for f in findings[:3]] + secrets[:3])
+    described = text.redact("; ".join([f.describe() for f in findings[:3]] + secrets[:3]))
     if cfg.recording:
         record.append(
             cfg,
