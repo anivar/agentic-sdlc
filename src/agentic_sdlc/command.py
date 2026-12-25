@@ -11,15 +11,17 @@ tell, it reports what it saw and lets ``guard`` decide conservatively.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import glob
 import itertools
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar, cast
 
 from . import gitcall
 
@@ -298,7 +300,8 @@ INLINE_CODE_LONG = {"--eval", "--print"}
 # names a guarded or secret file counts.
 PATHLIKE_RE = re.compile(r"[\w@.~/*+-]+")
 # A variable reference in an argument; ${#NAME} is the length and prints no secret.
-VAR_REF_RE = re.compile(r"\$\{?(?!#)([A-Za-z_][A-Za-z0-9_]*)")
+# ${NAME:+word} gives the word, never the value.
+VAR_REF_RE = re.compile(r"\$(?!\{\w+:?\+)\{?(?!#)([A-Za-z_][A-Za-z0-9_]*)")
 # Code that names a guarded file changes it only when the code also writes something, so a
 # read of the guard's configuration from inline code passes (GUARD-2).
 CODE_WRITE_RE = re.compile(
@@ -1021,6 +1024,11 @@ def _mark_newlines(text: str) -> str:
             if nxt == "\n" and quote is None:
                 index += 2
                 continue
+            if nxt in "();" and quote is None:
+                # An escaped parenthesis or semicolon is find's word, not the shell's.
+                out.append(f"'\\{nxt}'")
+                index += 2
+                continue
             out.append(ch)
             out.append(nxt)
             index += 2
@@ -1042,9 +1050,17 @@ def _mark_newlines(text: str) -> str:
     return "".join(out)
 
 
-def mask_substitutions(text: str) -> str:
+def mask_substitutions(text: str, bodies: list[str] | None = None) -> str:
     """Replace command and process substitutions outside single quotes with a placeholder,
-    so ``$( … )``, ``<( … )`` and backticks neither split the command nor pass as text."""
+    so ``$( … )``, ``<( … )`` and backticks neither split the command nor pass as text. With
+    ``bodies``, each substitution's text is kept there and its placeholder carries the index."""
+
+    def mark(body: str) -> str:
+        if bodies is None:
+            return _placeholder(body)
+        bodies.append(body)
+        return f"{SUBST_PLACEHOLDER}{len(bodies) - 1}_"
+
     out: list[str] = []
     index = 0
     length = len(text)
@@ -1074,7 +1090,7 @@ def mask_substitutions(text: str) -> str:
                 out.append(ch)
                 index += 1
                 continue
-            out.append(_placeholder(text[index + 1 : end]))
+            out.append(mark(text[index + 1 : end]))
             index = end + 1
             continue
         if not unclosed and text.startswith(("$(", "<(", ">("), index):
@@ -1093,7 +1109,7 @@ def mask_substitutions(text: str) -> str:
                 out.append(ch)
                 index += 1
                 continue
-            out.append(_placeholder(text[index + 2 : scan]) if ch == "$" else SUBST_PLACEHOLDER)
+            out.append(mark(text[index + 2 : scan]) if ch == "$" else SUBST_PLACEHOLDER)
             index = scan + 1
             continue
         out.append(ch)
@@ -1215,15 +1231,27 @@ def simple_commands(text: str) -> list[list[str]]:
 SUBSHELL_MARKS = (["("], [")"])
 
 
+class Simple(list):
+    """The tokens of one simple command, and its neighbours in a pipe."""
+
+    reader: Simple | None = None  # the command that reads this one's output
+    fed: bool = False  # a pipe gives this one its input
+
+
 def _split_commands(text: str) -> list[list[str]]:
     out: list[list[str]] = []
     current: list[str] = []
+    piped: list[Simple] = []  # the command whose output the next one reads
 
     def flush() -> None:
         while current and current[0] in RESERVED_WORDS:
             current.pop(0)
         if current:
-            out.append(list(current))
+            command = Simple(current)
+            for writer in piped:
+                writer.reader, command.fed = command, True
+            piped.clear()
+            out.append(command)
         current.clear()
 
     for token in tokenize(_mark_newlines(text)):
@@ -1231,6 +1259,10 @@ def _split_commands(text: str) -> list[list[str]]:
         for part in parts:
             if part in OPERATORS:
                 flush()
+                if part in ("|", "|&") and out and isinstance(out[-1], Simple):
+                    piped[:] = [out[-1]]
+                else:
+                    piped.clear()
                 if part in ("(", ")"):
                     out.append([part])
             else:
@@ -1377,9 +1409,12 @@ def carried_commands(tokens: list[str]) -> list[list[str]]:
     program, args = _basename(rest[0]), rest[1:]
     out: list[list[str]] = []
     if program == "find":
+        args = _find_words(args)
         found = find_operands(args)
+        if len(found) > 50:  # only the names a rule could match are worth repeating
+            found = [f for f in found if is_secret_file(f) or is_guard_config(f)]
         for index, token in enumerate(args):
-            if token not in ("-exec", "-execdir", "-ok", "-okdir"):
+            if token not in FIND_RUNS:
                 continue
             inner: list[str] = []
             for word in itertools.takewhile(lambda w: w not in (";", "+"), args[index + 1 :]):
@@ -1413,16 +1448,71 @@ def carried_commands(tokens: list[str]) -> list[list[str]]:
     return out
 
 
+FIND_NAMES = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
+FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir"}
+
+
 def find_operands(args: list[str]) -> list[str]:
-    """The paths a find names: each start folder joined to each -name or -path pattern, or the
-    start folders alone when it has none."""
+    """The paths a find names: each start folder joined to each -name or -path pattern it takes
+    in, or the start folders alone when it has none. A pattern that is negated, or that only
+    prunes, is one the find leaves out."""
+    args = _find_words(args)
     starts = list(itertools.takewhile(lambda a: not a.startswith(("-", "(", "!")), args)) or ["."]
-    names = [
-        args[i + 1]
-        for i, a in enumerate(args[:-1])
-        if a in ("-name", "-iname", "-path", "-ipath", "-wholename")
-    ]
-    return [f"{start.rstrip('/') or '/'}/{name}" for start in starts for name in names] or starts
+    starts = _unique(starts)
+    names = _unique(_find_names(iter(args))[0])
+    if not names:
+        return starts
+    if len(starts) * len(names) > FIND_LIMIT:
+        starts = _unique([s for s in starts if GUARD_DIR_RE.search(os.path.normpath(s))])[:8] or [
+            "."
+        ]
+    return [f"{start.rstrip('/') or '/'}/{name}" for start in starts for name in names]
+
+
+def _find_words(args: list[str]) -> list[str]:
+    """The arguments as find reads them, with the escapes ``_mark_newlines`` kept taken off."""
+    return [a[1:] if a in ("\\(", "\\)", "\\;") else a for a in args]
+
+
+FIND_LIMIT = 200
+
+
+def _find_names(words: Iterator[str], depth: int = 0) -> tuple[list[str], bool]:
+    """The patterns one level of a find expression takes in, and whether it acts on a match."""
+    names: list[str] = []  # of the finished alternatives
+    here: list[str] = []  # of the alternative being read
+    pruned = acts = any_acts = negated = False
+    for word in words:
+        if word in ("-not", "!"):
+            negated = not negated
+            continue
+        if word in FIND_NAMES:
+            value = next(words, "")
+            if not negated:
+                here.append(value)
+        elif word == "(" and depth < 20:
+            inner, inner_acts = _find_names(words, depth + 1)
+            if not negated:
+                here += inner
+            acts = acts or inner_acts
+        elif word == ")":
+            break
+        elif word in ("-o", "-or", ","):
+            names += [] if pruned and not acts else here
+            any_acts = any_acts or acts
+            here, pruned, acts = [], False, False
+        elif word == "-prune":
+            pruned = True
+        elif word == "-delete":
+            acts = True
+        elif word in FIND_RUNS:
+            acts = True
+            for skipped in words:
+                if skipped in (";", "+"):
+                    break
+        negated = False
+    names += [] if pruned and not acts else here
+    return names, any_acts or acts
 
 
 def _expand(token_lists: list[list[str]], depth: int = 0) -> list[list[str]]:
@@ -1467,6 +1557,8 @@ def parse(raw: str, cwd: Path | None = None, extra_posting: Iterable[str] = ()) 
 
 
 VARIABLE_VALUES = 50
+FILLED_TOKENS = 2000
+PATH_LIMIT = 1024  # a longer directory counts as unknown
 
 
 class _Walk:
@@ -1504,6 +1596,8 @@ class _Walk:
             target = "-" if rest[0] == "popd" else (operands[0] if operands else "~")
             before = self.current
             self.current = self.previous if target == "-" else _resolve(self.current, target)
+            if self.current is not None and len(str(self.current)) > PATH_LIMIT:
+                self.current = None
             self.previous = before
             self.commands.append(Facts(tokens=list(tokens)))
             return
@@ -1534,19 +1628,25 @@ class _Walk:
         """Keep the value of a plain ``name=value`` command and of a ``for`` loop's variable."""
         if not rest:
             for word in filled:
-                if ENV_ASSIGN_RE.match(word):
-                    name, _, value = word.partition("=")
-                    self.variables[name] = [value]
+                self.assign(word)
         elif rest[0] == "for" and len(rest) > 3 and rest[2] == "in":
             self.variables[rest[1]] = rest[3 : 3 + VARIABLE_VALUES]
         elif rest[0] in EXPORTERS:
             for word in rest[1:]:
-                if ENV_ASSIGN_RE.match(word):
-                    name, _, value = word.partition("=")
-                    self.variables[name] = [value]
+                self.assign(word)
         elif rest[0] == "read":
             for word in rest[1:]:
                 self.variables.pop(word, None)
+
+    def assign(self, word: str) -> None:
+        if not ENV_ASSIGN_RE.match(word):
+            return
+        name, _, value = word.partition("=")
+        if not name.endswith("+"):
+            self.variables[name] = [value]
+        elif name[:-1] in self.variables:
+            old = self.variables[name[:-1]]
+            self.variables[name[:-1]] = [v[:LONG_SPAN] + value for v in old]
 
     def fill(self, tokens: list[str]) -> list[str]:
         """``tokens`` with the variables this command line itself set put in."""
@@ -1556,7 +1656,9 @@ class _Walk:
         for token in tokens:
             whole = re.fullmatch(r"\$(?:\{(\w+)\}|(\w+))", token)
             name = (whole.group(1) or whole.group(2)) if whole else ""
-            if name in self.variables:
+            if len(out) > FILLED_TOKENS:
+                out.append(token)
+            elif name in self.variables:
                 out.extend(self.variables[name])
             elif "$" in token and len(token) < LONG_SPAN:
                 out.append(re.sub(r"\$(?:\{(\w+)\}|(\w+))", self._value, token))
@@ -1614,7 +1716,9 @@ def classify(
         code = [body for _, body in stdin]
     if code and not facts.prints_secret:
         facts.prints_secret = code_print(program, args, code)
-    if program in STDIN_PRINTERS and not writes and not facts.prints_secret:
+    reader = _strip_wrappers(_strip_redirections(getattr(tokens, "reader", None) or []))
+    handed_on = bool(reader) and _basename(reader[0]) not in PIPE_PRINTERS
+    if program in STDIN_PRINTERS and not (writes or handed_on or facts.prints_secret):
         named = [m.group(1) for ok, t in stdin if ok for m in VAR_REF_RE.finditer(t)]
         secret = [n for n in named if secret_variable(n)]
         if secret:
@@ -1625,7 +1729,7 @@ def classify(
             facts.script = script  # the guard parses it as shell
         elif script:
             code = [script]
-    code_words = [word for text in code for word in PATHLIKE_RE.findall(text)]
+    code_words = [word for text in code for word in code_paths(text)]
     code_writes = [
         w for text in code if CODE_WRITE_RE.search(text) for w in PATHLIKE_RE.findall(text)
     ]
@@ -1653,8 +1757,14 @@ def classify(
         facts.reads_secret_file = [a for a in operands if is_secret_file(a, cwd)]
     elif program in SECRET_PRINTERS:
         operands = [a for a in args if not a.startswith("-")]
-        if program in SCRIPT_FIRST and not any(SCRIPT_OPTION_RE.match(a) for a in args):
+        filters = program in ("jq", "yq")  # their -e and -f carry no attached value
+        attached = not filters and any(SCRIPT_OPTION_RE.match(a) for a in args)
+        # yq with one operand reads that file, unless a pipe or a redirection feeds it.
+        lone = program == "yq" and len(operands) == 1 and not (reads or stdin)
+        lone = lone and not getattr(tokens, "fed", False)
+        if program in SCRIPT_FIRST and not attached and not lone:
             operands = operands[1:]  # a pattern or a filter: jq '.env' names a key
+            operands += flag_values(args, "f", ("--file", "--from-file", "--include", "--glob"))
         facts.reads_secret_file = [a for a in operands if is_secret_file(a, cwd)]
     elif program == "dd":
         inputs = [a[3:] for a in args if a.startswith("if=")]
@@ -1747,15 +1857,19 @@ def sets_git_config(name: str) -> bool:
 # Python variables that decide which code the guard's git hooks load (GUARD-1).
 PYTHON_LOAD_ENV = {"PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX"}
 GLOB_LIMIT = 500
+T = TypeVar("T")
 
 
 def _braces(word: str, limit: int = 32) -> list[str]:
     """``word`` with its brace lists expanded: ``.e{nv,x}`` is ``.env`` and ``.ex``."""
+    if len(word) > 4096 or "}" not in word:
+        return [word]
     done: list[str] = []
     queue = [word]
     while queue and len(done) + len(queue) <= limit:
         item = queue.pop(0)
-        match = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", item)
+        groups = re.finditer(r"(?<!\$)\{([^{}]*)\}", item)
+        match = next((m for m in groups if "," in m.group(1)), None)
         if match is None:
             done.append(item)
             continue
@@ -1764,7 +1878,44 @@ def _braces(word: str, limit: int = 32) -> list[str]:
     return done + queue
 
 
-def spellings(path: str, cwd: Path | None = None) -> Iterator[str]:
+# What one decision has read from the disk and from git, so a long command asks once. It is kept
+# only inside ``one_decision``: the next command may find another state.
+_READ: dict[tuple, object] | None = None
+
+
+@contextlib.contextmanager
+def one_decision() -> Iterator[None]:
+    """Read each path, branch, tag and remote once until the outermost block ends."""
+    global _READ
+    outer = _READ
+    _READ = {} if outer is None else outer
+    try:
+        yield
+    finally:
+        _READ = outer
+
+
+def _once(read: Callable[[], T], *key: object) -> T:
+    if _READ is None:
+        return read()
+    if key not in _READ:
+        _READ[key] = read()
+    return cast("T", _READ[key])
+
+
+def _real(path: str | Path) -> str:
+    """The path with its symlinks followed, or as it is when no file can have that name."""
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return str(path)
+
+
+def spellings(path: str, cwd: Path | None = None) -> list[str]:
+    return _once(lambda: list(_spellings(path, cwd)), "path", path, cwd)
+
+
+def _spellings(path: str, cwd: Path | None) -> Iterator[str]:
     """Every name the path goes by: as written, normalized, joined to the directory the command
     runs in, with its symlinks followed, and, for a glob, the files it matches there."""
     path = path.replace("\\", "/")
@@ -1782,12 +1933,51 @@ def spellings(path: str, cwd: Path | None = None) -> Iterator[str]:
             joined = os.path.normpath(full)
             yield joined
             yield os.path.realpath(full)
-            if glob.has_magic(plain) and glob.has_magic(os.path.dirname(plain)) <= 1:
+            folders = [part for part in os.path.dirname(plain).split("/") if glob.has_magic(part)]
+            if glob.has_magic(plain) and len(folders) <= 1:
                 for found in itertools.islice(glob.iglob(joined), GLOB_LIMIT):
                     yield found
                     yield os.path.realpath(found)
         except (OSError, ValueError):
             continue
+
+
+# Code that hands a string to a shell: every word of it may be a path.
+CODE_SHELL_RE = re.compile(
+    r"\b(?:system|popen|subprocess|check_output|exec\w*|spawn\w*|qx)\b|`", re.IGNORECASE
+)
+# A call that takes a file name, up to the quote that opens it.
+CODE_OPEN_RE = re.compile(
+    r"\b(?:open\w*|read\w*|load\w*|Path|File(?:\.\w+)?|file\w*|copy\w*|cat|slurp)\s*\(?\s*\w?['\"]$"
+)
+
+
+def code_paths(text: str) -> list[str]:
+    """The words of interpreter code that name a file: a whole string literal, or any word when
+    the code runs a shell. ``item.key`` is an attribute and ``import credentials`` a module, so a
+    bare name of that kind counts only where a call opens it."""
+    shell = CODE_SHELL_RE.search(text) is not None
+    out: list[str] = []
+    for match in PATHLIKE_RE.finditer(text):
+        word, start, end = match.group(), match.start(), match.end()
+        literal = text[max(start - 1, 0) : start] in tuple("'\"`}<") and (
+            text[end : end + 1] in tuple("'\"`{>")
+        )
+        named = "/" in word or word.startswith((".", "~"))
+        if literal and not named:
+            named = not BARE_NAME_RE.search(word) or bool(
+                CODE_OPEN_RE.search(text[max(start - 60, 0) : start])
+            )
+            named = named or shell
+        elif shell and not literal and not named:
+            # ``os.system("cat server.key")``: a word after a space, inside a string.
+            named = text[max(start - 1, 0) : start] == " " and text[end : end + 1] in tuple("'\"` ")
+        if named and (literal or shell):
+            out.append(word)
+    return out
+
+
+BARE_NAME_RE = re.compile(r"\.key$|^credentials$", re.IGNORECASE)
 
 
 def _env_glob(word: str) -> bool:
@@ -1816,9 +2006,9 @@ def is_guard_dir(path: str, cwd: Path | None = None) -> bool:
             if "/" not in plain.rstrip("/"):
                 return True
             continue
-        parent = os.path.dirname(os.path.realpath(full))
-        here = os.path.realpath(cwd) if cwd is not None else ""
-        if parent == os.path.realpath(os.path.expanduser("~")) or (
+        parent = os.path.dirname(_real(full))
+        here = _real(cwd) if cwd is not None else ""
+        if parent == _real(os.path.expanduser("~")) or (
             here and (here == parent or here.startswith(parent.rstrip("/") + "/"))
         ):
             return True
@@ -2036,11 +2226,21 @@ def environment_print(stripped: list[str]) -> tuple[str, list[str]]:
 PRINT_CALL_RE = re.compile(
     r"\b(?:print|pprint|puts|say|echo|log|write|dumps?|inspect|printf)\b([^;\n]*)"
 )
-# The whole environment, or one variable of it, in each language's spelling.
-CODE_ENV_RE = re.compile(
-    r"\b(?:os\.environ|process\.env|ENVIRON|ENV)\b(?!\s*(?:\[|\{|\.(?!items|values|copy|to_)))"
-    r"|\$_ENV\b(?!\s*\[)"
-)
+# The whole environment in each language's spelling. An index, a lookup or a list of names is
+# not the whole of it.
+_NOT_WHOLE = r"\b(?!\s*(?:\[|\{|\.(?!items|values|copy(?!\(\)\.keys)|to_)))"
+CODE_ENV_RE = {
+    "python": re.compile(r"\bos\.environ" + _NOT_WHOLE),
+    "node": re.compile(r"\bprocess\.env" + _NOT_WHOLE),
+    "awk": re.compile(r"\bENVIRON" + _NOT_WHOLE),
+    "ruby": re.compile(r"\bENV" + _NOT_WHOLE),
+    "perl": re.compile(r"%\{?ENV\b"),
+    "php": re.compile(r"\$_ENV\b(?!\s*\[)|\bgetenv\(\s*\)"),
+}
+CODE_LANGUAGES = {"nodejs": "node", "bun": "node", "deno": "node", "gawk": "awk", "mawk": "awk"}
+# A string or a pattern in code, with nothing interpolated into it.
+CODE_LITERAL_RE = re.compile(r"'[^'{}\n]*'|\"[^\"{}\n]*\"|/[^/{}\s]*/")
+# One variable of the environment.
 CODE_ENV_NAME_RE = re.compile(
     r"(?:os\.environ(?:\.get)?|getenv|process\.env|ENVIRON|ENV(?:\.fetch)?)"
     r"[\[({.]+\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)"
@@ -2054,18 +2254,41 @@ def code_print(program: str, args: list[str], code: list[str]) -> str:
     prints_result = program in ("node", "nodejs") and any(
         a == "--print" or "p" in _short_flags(a) for a in args
     )
+    language = "python" if PYTHON_RE.match(program) else CODE_LANGUAGES.get(program, program)
+    whole = CODE_ENV_RE.get(language)
     for text in code:
         text = CODE_LENGTH_RE.sub("", text[:SCRIPT_LIMIT])
         printed = [text] if prints_result else PRINT_CALL_RE.findall(text)
         if program in ("awk", "gawk", "mawk") and "print" in text:
             printed = [text]
         for line in printed:
-            if CODE_ENV_RE.search(line):
+            if whole and whole.search(CODE_LITERAL_RE.sub("", line)):
                 return f"{program} prints the whole environment, credentials included"
             for name in CODE_ENV_NAME_RE.findall(line):
                 if secret_variable(name):
                     return f"{program} prints ${name}, a credential"
     return ""
+
+
+def _jq_environment(script: str) -> bool:
+    """A jq filter that reads ``env`` or ``$ENV`` whole. As the key of an object (``{env: .a}``,
+    ``{name, env}``) the word is only a name."""
+    if re.search(r"\$ENV\b(?!\.)", script):
+        return True
+    open_brackets: list[str] = []
+    before = ""
+    for match in re.finditer(r'"(?:\\.|[^"\\])*"|[.$]?\w+|\S', script):
+        word = match.group()
+        if word == "env" and not re.match(r"\s*[.:]", script[match.end() : match.end() + 20]):
+            inside = open_brackets[-1:] == ["{"]
+            if not (inside and before in ("{", ",")):
+                return True
+        if word in ("(", "[", "{"):
+            open_brackets.append(word)
+        elif word in (")", "]", "}") and open_brackets:
+            open_brackets.pop()
+        before = word
+    return False
 
 
 def _environment_print(rest: list[str]) -> tuple[str, list[str]]:
@@ -2108,7 +2331,7 @@ def _environment_print(rest: list[str]) -> tuple[str, list[str]]:
         return "", []
     if name == "jq":
         for script in [a for a in args if not a.startswith("-")][:1]:
-            if re.search(r"(?:^|[^\w.$\"])env\b(?!\.)|\$ENV\b(?!\.)", script):
+            if _jq_environment(script):
                 return "jq prints the whole environment, credentials included", []
             for found in re.findall(r"(?:\benv|\$ENV)\.([A-Za-z_]\w*)", script):
                 if secret_variable(found):
@@ -2450,7 +2673,7 @@ def remote_hosts(cwd: Path | None) -> set[str] | None:
     """The hosts the repository's remotes use, or None when it has no remote or cannot be read."""
     if cwd is None:
         return None
-    code, listed = gitcall.run(cwd, "remote", "-v")
+    code, listed = _once(lambda: gitcall.run(cwd, "remote", "-v"), "remotes", cwd)
     urls = [
         line.split("\t", 1)[1].rsplit(" (", 1)[0] for line in listed.splitlines() if "\t" in line
     ]
@@ -2484,8 +2707,8 @@ def _root_pathspec(spec: str, cwd: Path | None) -> bool:
     if plain == "." or set(plain) <= set("./"):
         return True
     if os.path.isabs(plain) and cwd is not None:
-        here = os.path.realpath(cwd)
-        top = os.path.realpath(plain)
+        here = _real(cwd)
+        top = _real(plain)
         return here == top or here.startswith(top.rstrip("/") + "/")
     return False
 
@@ -2813,15 +3036,26 @@ def _tags_among(cwd: Path | None, names: list[str]) -> set[str]:
     """Which of the names are tags, read in one git call."""
     if cwd is None or not names:
         return set()
-    refs = [f"refs/tags/{name}" for name in dict.fromkeys(names)]
-    _, listed = gitcall.run(cwd, "for-each-ref", "--format=%(refname)", *refs, timeout=3)
+    wanted = tuple(dict.fromkeys(names))
+    asked = _once(lambda: set(), "tags asked", cwd)
+    asked.add(wanted)
+    # After a few different questions one list of every tag is cheaper.
+    refs = ("refs/tags",) if len(asked) > 5 else tuple(f"refs/tags/{n}" for n in wanted)
+    _, listed = _once(
+        lambda: gitcall.run(cwd, "for-each-ref", "--format=%(refname)", *refs, timeout=3),
+        "tags",
+        cwd,
+        refs,
+    )
     return {line[len("refs/tags/") :] for line in listed.splitlines()}
 
 
 def current_branch(cwd: Path | None) -> str | None:
     if cwd is None:
         return None
-    code, out = gitcall.run(cwd, "symbolic-ref", "--short", "-q", "HEAD", timeout=3)
+    code, out = _once(
+        lambda: gitcall.run(cwd, "symbolic-ref", "--short", "-q", "HEAD", timeout=3), "head", cwd
+    )
     return (out.strip() or None) if code == 0 else None
 
 
@@ -3176,7 +3410,8 @@ def credential_print(raw: str, depth: int = 0) -> str:
     if depth > MAX_SHELL_DEPTH or not CREDENTIAL_CLI_RE.search(raw):
         return ""
     text, _ = split_heredocs(raw)
-    tokens = tokenize(_mark_newlines(mask_substitutions(text)))
+    bodies: list[str] = []
+    tokens = tokenize(_mark_newlines(mask_substitutions(text, bodies)))
     commands: list[tuple[list[str], str]] = [([], "")]
     for token in tokens:
         if token in OPERATORS:
@@ -3197,24 +3432,21 @@ def credential_print(raw: str, depth: int = 0) -> str:
             if reader and _basename(reader[0]) not in PIPE_PRINTERS:
                 continue
         return why
-    shown = any(
-        _basename((_strip_wrappers(words) or [""])[0]) in ("echo", "printf")
-        and any(SUBST_PLACEHOLDER in word for word in words)
-        and not any(t in (">", ">>", ">|") for t in words)
-        and operator not in ("|", "|&")
-        for words, operator in commands
-    )
-    if shown:
-        for body in SUBST_BODY_RE.findall(text):
-            why = credential_print(body[0] or body[1], depth + 1)
+    for words, operator in commands:
+        if (
+            _basename((_strip_wrappers(words) or [""])[0]) not in ("echo", "printf")
+            or any(t in (">", ">>", ">|") for t in words)
+            or operator in ("|", "|&")
+        ):
+            continue
+        for index in re.findall(SUBST_PLACEHOLDER + r"(\d+)_", " ".join(words)):
+            why = credential_print(bodies[int(index)], depth + 1)
             if why:
                 return why
     return ""
 
 
 CREDENTIAL_CLI_RE = re.compile(r"\b(?:gh|glab|git|gcloud|az|aws|kubectl)\b")
-# A substitution with no substitution inside it.
-SUBST_BODY_RE = re.compile(r"\$\(([^()`]*)\)|`([^`]*)`")
 
 
 MAX_TEXT_FILE_BYTES = 1_000_000
@@ -3389,7 +3621,7 @@ def _mcp_number(arguments: dict) -> int | None:
             continue
         if isinstance(value, int) and value > 0:
             return value
-        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+        if isinstance(value, str) and value.isdecimal() and int(value) > 0:
             return int(value)
     url = arguments.get("url")
     match = PR_URL_RE.search(url) if isinstance(url, str) else None
@@ -3563,7 +3795,7 @@ def pr_number(target: str) -> int | None:
     """The request number a gh or glab argument or a tool's output names: a number, a URL, or
     !12 for GitLab; None for a branch name."""
     value = target.strip().lstrip("#!")
-    if value.isdigit() and int(value) > 0:
+    if value.isdecimal() and int(value) > 0:
         return int(value)
     match = PR_URL_RE.search(target)
     return int(match.group(1)) if match else None

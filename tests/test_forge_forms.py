@@ -442,3 +442,18 @@ def test_a_built_in_forge_name_is_matched_before_a_configured_pattern():
         yield Boom("x")
 
     assert command_mod.parse_mcp("mcp__github__get_me", {}, patterns()) is not None
+
+
+def test_a_captured_credential_beside_an_unrelated_echo_passes(tmp_path):
+    for raw in (
+        'export GITHUB_TOKEN=$(gh auth token)\necho "building $(git rev-parse --short HEAD)"',
+        'T=$(gh auth token); echo "start $(date)"',
+    ):
+        assert "SECRET-2" not in guard.decide(raw, tmp_path).rules, raw
+    for raw in ('echo "$(gh auth token)"', 'echo "a $(echo $(gh auth token))"'):
+        assert "SECRET-2" in guard.decide(raw, tmp_path).rules, raw
+
+
+def test_a_number_int_cannot_read_is_no_request_number(tmp_path):
+    guard.decide("gh pr merge \u00b2", tmp_path)
+    guard.decide_mcp("mcp__github__merge_pull_request", {"number": "\u00b2"}, tmp_path)

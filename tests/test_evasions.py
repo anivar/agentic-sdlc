@@ -616,3 +616,98 @@ def test_the_home_folder_is_expanded():
     assert f"{home}/.claude/settings.json" in set(
         command_mod.spellings("$HOME/.claude/settings.json")
     )
+
+
+REVIEWED_ALLOWS = [
+    "find . -not -path './.git/*' -name '*.orig' -delete",
+    "find . -name .git -prune -o -name '*.tmp' -delete",
+    "find . \\( -name .git -o -name node_modules \\) -prune -o -name '*.pyc' -delete",
+    "find . -type f -not -name '*.pem' -not -name '.env' -exec grep -l foo {} +",
+    "python3 - <<'EOF'\nprint(item.key)\nEOF",
+    "python3 - <<'EOF'\nrows.sort(key=lambda r: r.key)\nEOF",
+    "python3 - <<'EOF'\nfrom google.oauth2 import credentials\nEOF",
+    "python3 - <<'EOF'\n# reads nothing from .env\nprint('copy the sample to .env first')\nEOF",
+    "node <<'EOF'\nconst f = (e) => e.key\nEOF",
+    'python3 -c "print(d.key)"',
+    "cat <<EOF | kubectl apply -f -\npassword: ${DB_PASSWORD}\nEOF",
+    "cat <<EOF | docker compose -f - up -d\npassword: ${DB_PASSWORD}\nEOF",
+    'cat <<< "$API_TOKEN" | docker login --password-stdin',
+    "cat <<EOF\npassword is ${DB_PASSWORD:+set}\nEOF",
+    "jq '.[] | {name, env: .env}' f.json",
+    "jq '.[] | {name, env}' f.json",
+    "awk '/^ENV/ {print $2}' Dockerfile",
+    "awk '$1==\"ENV\"{print $2}' Dockerfile",
+    "python3 -c \"print('ENV check')\"",
+    "ruby -ne 'puts $_ if /ENV/' x",
+    'python3 -c "import os; print(os.environ.copy().keys())"',
+    "jq -er '.api.key' config.json",
+    "cat x.yaml | yq .env",
+]
+
+
+@pytest.mark.parametrize("raw", REVIEWED_ALLOWS)
+def test_an_ordinary_command_the_review_found_refused_passes(project: Path, raw: str):
+    passes(raw, project)
+
+
+@pytest.mark.parametrize(
+    ("raw", "rule"),
+    [
+        ("find .git/hooks -not -name keep -delete", "GUARD-2"),
+        ("find . -name .env -prune -exec cat {} \\;", "SECRET-3"),
+        ("find . -not -name x -name .env -exec cat {} \\;", "SECRET-3"),
+        ("find . \\( -name .env -o -name x \\) -exec cat {} +", "SECRET-3"),
+        ("python3 - <<'E'\nprint(open('server.key').read())\nE", "SECRET-3"),
+        ("python3 - <<'E'\nimport os\nos.system('cat .env')\nE", "SECRET-3"),
+        ("node <<'E'\nconsole.log(fs.readFileSync('.env', 'utf8'))\nE", "SECRET-3"),
+        ("cat <<EOF | tee log\n${DB_PASSWORD}\nEOF", "SECRET-2"),
+        ("cat <<EOF\n${DB_PASSWORD}\nEOF", "SECRET-2"),
+        ("jq '[.a, env]' f.json", "SECRET-2"),
+        ("jq '{a: 1, b: env}' f.json", "SECRET-2"),
+        ("awk 'BEGIN{for (k in ENVIRON) print k, ENVIRON[k]; print ENVIRON}'", "SECRET-2"),
+        ("ruby -e 'puts ENV.to_h'", "SECRET-2"),
+        ("perl -e 'print %ENV'", "SECRET-2"),
+        ("node -p process.env", "SECRET-2"),
+        ("yq .env", "SECRET-3"),
+        ("grep -f .env x", "SECRET-3"),
+        ("grep -r --include .env KEY .", "SECRET-3"),
+        ("B=ma; B+=in; git push -f origin $B", "PUSH-1"),
+    ],
+)
+def test_the_refusals_beside_them_stay(project: Path, raw: str, rule: str):
+    refused(raw, project, rule)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "find " + "a " * 500 + "-name x " * 250 + "-delete; git push -f origin main",
+        "find " + "".join(f"a{i} " for i in range(1500)) + "-name x " * 800 + "-delete",
+        "git add " + "{" + "," * 95_000,
+        "git add " + "{" + "," * 4_000 + " }",
+        "cd a;" * 2000 + "rm x;" * 2000,
+        "cd a; rm x;" * 2000,
+        "for a in " + "b " * 50 + "; do echo" + " $a" * 1500 + "; done",
+        "git push -f o a;" * 200,
+        "".join(f"git push -f o a{i};" for i in range(200)),
+        "cat /*/*/*/*/*/nosuch",
+    ],
+    ids=["find", "starts", "open", "commas", "cd", "cd-rm", "for", "pushes", "refs", "glob"],
+)
+def test_a_padded_command_is_decided_within_two_seconds(project: Path, raw: str):
+    start = time.monotonic()
+    guard.decide(raw, project, NO_SCANNER)
+    assert time.monotonic() - start < 2, len(raw)
+
+
+@pytest.mark.parametrize(
+    "raw", ["rm -rf $'a\\0/.git'", "rm -rf $'\\ud800/.git'", "git add $'/a\\0'", "rm \ud800/.git"]
+)
+def test_a_name_no_file_can_have_raises_nothing(project: Path, raw: str):
+    guard.decide(raw, project, NO_SCANNER)
+
+
+def test_one_decision_reads_afresh_for_the_next(project: Path):
+    passes("cat notes.txt", project)
+    (project / "notes.txt").symlink_to(".env")
+    refused("cat notes.txt", project, "SECRET-3")

@@ -308,6 +308,7 @@ def _only_quoting(parsed: command_mod.Parsed, scan: ShellText) -> bool:
     )
 
 
+@command_mod.one_decision()
 def decide(
     command: str,
     cwd: Path | None = None,
@@ -697,6 +698,7 @@ def decide_patch(
     return decide_files("Edit", patch_paths(patch), cwd, cfg)
 
 
+@command_mod.one_decision()
 def decide_files(
     tool: str, paths: list[str], cwd: Path | None = None, cfg: config_mod.Config | None = None
 ) -> Decision:
