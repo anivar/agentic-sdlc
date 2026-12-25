@@ -24,7 +24,7 @@ enforce the rules an agent must not be able to talk its way past:
   configuration and database writes that reach production, and checks the commit that just
   landed. In agent mode, the default, nothing asks: the agent answers the commit, push and post
   itself and the decision record keeps the rule (AGENT-1), while a credential read or print, a
-  change to the guard's configuration and a production write are refused
+  change to the guard's configuration, a push to a new host and a production write are refused
   ([ADR 0009](docs/adr/0009-agent-mode-never-asks.md)); `"mode": "confirm"` puts a person in
   front of every ask;
 - **native git hooks** (`commit-msg`, `pre-commit`, `pre-push`, and `reference-transaction`,
@@ -69,7 +69,7 @@ npx skills add anivar/agentic-sdlc -g
 ```
 
 To install a release and not the head of `main`, name its tag: `anivar/agentic-sdlc#<tag>`. Use `#`:
-version 1.7.2 of the skills CLI takes `@<tag>` and installs the head without saying so
+before 1.11.0 the skills CLI ignored `@<tag>` and installed the head without saying so
 (REVIEW-14).
 
 Do not install both ways into Claude Code or Codex; the plugin already carries the skills. The skill files
@@ -239,6 +239,7 @@ are refused with the reason they would have asked with.
 | Input typed into an open Codex shell (`write_stdin`) | Codex sends no hook event for it, 0.180 included | Codex's own sandbox keeps `.git` and `.codex` read-only; the git hooks |
 | PowerShell syntax | the parser reads POSIX shell; a git or forge command inside PowerShell syntax it cannot follow is refused | tested through the hook's input only, not in a live Windows session |
 | Low-level git: `git update-ref`, `git update-index`, `git apply --cached` | they carry no message and name no branch policy the hook can check | `reference-transaction` for commits that land; the ruleset |
+| Attribution in commits a local tag reaches, or on the first push to an empty remote; a very large commit | git cannot tell offline which tags a remote holds; a scan has a time budget | `pre-push` warns and still refuses keys; the hook says when a commit was not scanned; the pull request check |
 | A hostile repository on a host already in use | PUSH-3 compares hosts, not owners | the ASK-2 reason names the destination and the record keeps it; the pull request review |
 | Hooks and settings that arrive by clone or pull | GUARD-2 sees the agent's own writes | review-change reads a file an agent or editor runs at start as executable code; the agent's own trust prompt |
 | Codex before a person trusts the hooks | Codex runs a plugin's hooks only after review | the git hooks; the CI check; the ruleset. The install steps include the trust step. `codex exec` skips untrusted hooks without a word, so `unattended-runs` checks for a refusal first |
@@ -308,7 +309,7 @@ a default; an absent file means the defaults.
 
 | Key | Default | Rule |
 |---|---|---|
-| `mode` | `"agent"`: nothing asks; the agent decides and the record keeps the rule, and a secret read or print, a guard edit and a production write are refused; `"confirm"`: a person answers every ask. `AGENTIC_SDLC_MODE` overrides the file | AGENT-1 |
+| `mode` | `"agent"`: nothing asks; the agent decides and the record keeps the rule, and a secret read or print, a guard edit, a push to a new host and a production write are refused; `"confirm"`: a person answers every ask. `AGENTIC_SDLC_MODE` overrides the file | AGENT-1 |
 | `protected_branches` | `["main", "master"]` | PUSH-1 |
 | `attribution.mode` | `"patterns"`; `"strict"` refuses any vendor mention | ATTR-1, ATTR-2 |
 | `attribution.vendors` | adds to the built-in names | ATTR-1, ATTR-2 |

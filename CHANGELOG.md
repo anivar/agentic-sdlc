@@ -11,8 +11,8 @@ install` again in every repository that has the git hooks: they run the copy tha
 - A cloned repository could run code or write files through the guard. `record.path` in its
   `.agentic-sdlc.json` could name a file outside the repository, such as a shell profile; it must now
   be a `.jsonl` file inside the repository. The guard's own git calls could start a program named in a
-  repository's configuration, a bare repository committed inside a clone included; every call now goes
-  through `gitcall.py`, which switches those off and forbids the network.
+  repository's configuration, a bare repository committed inside a clone included; every call the hook makes now
+  goes   through `gitcall.py`, which switches those off and forbids the network.
 - `PYTHONPATH` and its relatives could replace the guard's and the git hooks' code, and a `json.py`
   in the worktree ran in the `agentic-sdlc run` supervisor. All of them now run with `python3 -I`.
 - SECRET-1 finds GitHub's stateless `ghs_` tokens (rolled out by 2026-10-02), and the documented
@@ -63,9 +63,15 @@ install` again in every repository that has the git hooks: they run the copy tha
   An event the hook cannot parse is refused.
 - The reusable workflow runs the checks of its own commit when `ref` is empty; it used to run `main`.
 - CI pins: setup-node 7.2.0, setup-uv 10.4.2 with uv 0.13.12, Claude Code 2.1.352, Codex 0.180.0,
-  skills CLI 1.11.0. Dependabot covers uv and waits seven days. The ruleset requires the `codex` and
+  skills CLI 1.11.0. Codex 0.180.0 and TruffleHog 3.101.0 are younger than the seven-day window and
+  are taken as security fixes (REVIEW-15): [openai/codex#68907](https://github.com/openai/codex/pull/68907)
+  and [trufflehog#5748](https://github.com/trufflesecurity/trufflehog/pull/5748). Dependabot covers uv and waits seven days. The ruleset requires the `codex` and
   stock macOS checks and takes them from GitHub Actions only; import it again to apply that.
-- ASK-2 names where a push goes.
+- ASK-2 names where a push goes. Key-shaped text in a reason or a record entry reads `[withheld]`.
+- STAGE-1 refuses a list of files it cannot read: `git ls-files -m | xargs git add`,
+  `git add $(git diff --name-only)`.
+- The staged scan refuses what it could not read. It skips a binary over 5 MB and a blob a partial clone
+  has not fetched, and while a merge is concluded it leaves out lines the merged branch already has.
 - A pattern in `posting.mcp_servers` with nested repeats is dropped with a notice.
 
 ### Fixed

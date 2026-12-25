@@ -36,7 +36,7 @@ decision record on (`record.decisions` or `record.shadow` in `.agentic-sdlc.json
 per decision: time, event, tool, permission mode, decision, rule ids, the reason lines, the
 command kinds, milliseconds, the shadow flag and a truncated SHA-256 of the command. `record.path` in a repository's configuration must name
 a `.jsonl` file inside the repository; any other value is reported and the default is used. The command
-text is never written; a reason line may name a branch, a file or the trailer a rule matched. A
+text is never written, and key-shaped text in a reason is replaced with `[withheld]`; a reason line may name a branch, a file or the trailer a rule matched. A
 write failure never fails the hook.
 
 The native git hooks that `agentic-sdlc hooks install` writes call a copy of this package under
@@ -50,10 +50,11 @@ setting, and a command the user types with the `!` prefix runs outside it. `--no
 put to the user (GUARD-1, GUARD-2), but a person who wants past the guard can edit the settings by
 hand. The CI check and the ruleset are the backstops for what reaches the forge.
 
-Every git call goes through one helper that switches off the programs a repository's configuration can
+Every git call the hook makes goes through one helper that switches off the programs a repository's configuration can
 name (a file system monitor, hooks, a signature checker, a textconv driver), refuses a bare
 repository found inside a checkout, and forbids the network, so looking at a cloned repository
-runs nothing in it. The Python side runs isolated (`python3 -I`): a module in the working directory or
+runs nothing in it. `agentic-sdlc run` creates its worktree without the repository's hooks; a checkout
+filter named in the git configuration still runs there. The Python side runs isolated (`python3 -I`): a module in the working directory or
 `PYTHONPATH` cannot replace the guard's code. A `python3` earlier on `PATH` still can.
 
 ## The run launcher

@@ -80,8 +80,8 @@ In this order, each shown before it is written and each path checked first (DECI
    in `.gitlab-ci.yml`. Elsewhere: the native git hooks (`agentic-sdlc hooks install`).
    Every install line the setup writes down names a tag or a sha: `uvx --from
    git+https://github.com/anivar/agentic-sdlc@<tag>`, `npx skills add <owner>/<repo>#<tag>`. The
-   skills CLI reads `#`; before 1.12 it ignored an `@<sha>` and installed the newest commit
-   (REVIEW-14).
+   skills CLI reads `#`; before 1.11.0 it ignored an `@<sha>` or `@<tag>` and installed the newest
+   commit (REVIEW-14).
 
 All of it lands as one reviewed pull request (SETUP-3). The ruleset import is run by the
 decider after the merge, since it changes the forge's settings.

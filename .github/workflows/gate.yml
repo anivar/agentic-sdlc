@@ -105,7 +105,7 @@ jobs:
           mkdir -p "$CODEX_HOME"
           printf '%s\n' 'model = "none"' 'model_provider = "offline"' '[model_providers.offline]' \
             'name = "offline"' 'base_url = "http://127.0.0.1:9/v1"' 'wire_api = "responses"' > "$CODEX_HOME/config.toml"
-          python3 -c 'import shlex, sys; sys.path.insert(0, "src"); from agentic_sdlc import runs; print(shlex.join(runs.agent_command("codex", "say hi", 1)))' > "$RUNNER_TEMP/argv.sh"
+          python3 -I -c 'import shlex, sys; sys.path.insert(0, "src"); from agentic_sdlc import runs; print(shlex.join(runs.agent_command("codex", "say hi", 1)))' > "$RUNNER_TEMP/argv.sh"
           status=0
           timeout 20 sh "$RUNNER_TEMP/argv.sh" < /dev/null || status=$?
           test "$status" -ne 2
