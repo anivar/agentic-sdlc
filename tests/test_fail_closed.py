@@ -236,7 +236,7 @@ def test_every_git_call_ignores_the_programs_a_repository_names(repo: Path, monk
     calls = [(argv, env) for argv, env in seen if argv[0] == "git"]
     assert calls
     for argv, env in calls:
-        assert argv[1 : 1 + len(gitcall.HARDENED)] == list(gitcall.HARDENED)
+        assert argv[1 : 1 + len(gitcall.HARDENING)] == list(gitcall.HARDENING)
         assert env["GIT_NO_LAZY_FETCH"] == "1"
         if "diff" in argv:
             assert {"--no-textconv", "--no-ext-diff", "--text"} <= set(argv)

@@ -245,7 +245,7 @@ def before_bash(call: Call) -> int:
         decision = decide(call.command, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001 - the hook must never crash the session
         report_error(exc)
-        if guard.looks_gated(call.command) or names_guarded_file(call.command):
+        if guard.looks_gated(call.command) or names_guarded_file(call.command, call.cwd):
             if config_mod.unattended_from_env():
                 output(
                     "deny",
@@ -278,11 +278,13 @@ def before_bash(call: Call) -> int:
     )
 
 
-def names_guarded_file(command: str) -> bool:
+def names_guarded_file(command: str, cwd: Path) -> bool:
     """A word of a command the guard could not analyse names a secret file or the guard's own
     configuration."""
     words = re.split(r"[\s'\";|&()<>=]+", command)
-    return any(command_mod.is_secret_file(w) or command_mod.is_guard_config(w) for w in words)
+    return any(
+        command_mod.is_secret_file(w, cwd) or command_mod.is_guard_config(w, cwd) for w in words
+    )
 
 
 def agent_mode(cfg: config_mod.Config | None) -> bool:
@@ -297,7 +299,7 @@ def before_file(call: Call) -> int:
         decision = guard.decide_files(call.tool, call.read_paths, call.cwd, cfg)
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
-        return refuse_guarded_paths(call.read_paths, exc)
+        return refuse_guarded_paths(call.read_paths, call.cwd, exc)
     if decision.permission == "allow" and not record.must_record(decision.rules):
         return 0  # file reads are not recorded; only a decision is
     return settle(call, cfg, decision, subject=call.path, kinds=["file"], ms=0.0)
@@ -312,7 +314,7 @@ def before_patch(call: Call) -> int:
         decision = guard.decide_patch(call.command, call.cwd, cfg)
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
-        return refuse_guarded_paths(paths, exc)
+        return refuse_guarded_paths(paths, call.cwd, exc)
     if decision.permission == "allow" and not record.must_record(decision.rules):
         return 0
     return settle(call, cfg, decision, subject=", ".join(paths), kinds=["patch"], ms=0.0)
@@ -334,7 +336,7 @@ def before_send(call: Call) -> int:
                 f"agentic-sdlc could not check {call.tool} ({exc!r}), so the post is refused. Do "
                 "not retry it: list it as a held call"
             )
-        return refuse_guarded_paths(call.upload_paths, exc)
+        return refuse_guarded_paths(call.upload_paths, call.cwd, exc)
     if not decision.rules:
         return 0
     subject = call.tool + " " + json.dumps(call.input, sort_keys=True, ensure_ascii=False)
@@ -357,16 +359,27 @@ def before_mcp(call: Call) -> int:
                 f"agentic-sdlc could not check {call.tool} ({exc!r}), so its refusal rules never "
                 "ran and the forge write is refused. Do not retry it: list it as a held call"
             )
-        return 0
+        shell = command_mod.mcp_command(call.tool, call.input)
+        if shell and (guard.looks_gated(shell) or names_guarded_file(shell, call.cwd)):
+            return block(
+                f"agentic-sdlc could not check {call.tool} ({exc!r}), so the command is refused. "
+                "Do not retry it: list it as a held call"
+            )
+        reads, writes = command_mod.mcp_files(call.tool, call.input)
+        return refuse_guarded_paths([*reads, *writes], call.cwd, exc)
     if not decision.rules:
         return 0
     subject = call.tool + " " + json.dumps(call.input, sort_keys=True, ensure_ascii=False)
     return settle(call, cfg, decision, subject=subject, kinds=["mcp"], ms=0.0)
 
 
-def refuse_guarded_paths(paths: list[str], exc: Exception) -> int:
+def refuse_guarded_paths(paths: list[str], cwd: Path, exc: Exception) -> int:
     """When the file check fails, a guarded or secret path is refused and the rest pass."""
-    hits = [p for p in paths if command_mod.is_guard_config(p) or command_mod.is_secret_file(p)]
+    hits = [
+        p
+        for p in paths
+        if command_mod.is_guard_config(p, cwd) or command_mod.is_secret_file(p, cwd)
+    ]
     if not hits:
         return 0
     return block(

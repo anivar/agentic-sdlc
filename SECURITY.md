@@ -11,7 +11,7 @@ acknowledgement within seven days.
 The hook reads the JSON event Claude Code or Codex sends for a shell tool call, parses the
 command string, and may run read-only git commands in the working directory (`rev-parse`,
 `symbolic-ref`, `show-ref`, `remote`, `rev-list`, `status --porcelain` on one file,
-`diff --cached`, and `log -1` after a commit ran), and pipes the
+`diff --cached`, `ls-files`, `hash-object`, `cat-file`, and `log` and `show` on commits that landed), and pipes the
 lines the staged change adds to `trufflehog stdin --no-verification --no-update` when TruffleHog
 is installed, so the scanner makes no network call. It reads message files the command names
 when they exist, and a script an interpreter is about to run when that script has uncommitted
@@ -34,7 +34,8 @@ unattended run (RUN-4). It records every other decision only when the repository
 decision record on (`record.decisions` or `record.shadow` in `.agentic-sdlc.json`, or
 `AGENTIC_SDLC_RECORD=1` / `AGENTIC_SDLC_SHADOW=1` for one session). The record is `<git common dir>/agentic-sdlc/decisions.jsonl`, one JSON line
 per decision: time, event, tool, permission mode, decision, rule ids, the reason lines, the
-command kinds, milliseconds, the shadow flag and a truncated SHA-256 of the command. The command
+command kinds, milliseconds, the shadow flag and a truncated SHA-256 of the command. `record.path` in a repository's configuration must name
+a `.jsonl` file inside the repository; any other value is reported and the default is used. The command
 text is never written; a reason line may name a branch, a file or the trailer a rule matched. A
 write failure never fails the hook.
 
@@ -49,20 +50,28 @@ setting, and a command the user types with the `!` prefix runs outside it. `--no
 put to the user (GUARD-1, GUARD-2), but a person who wants past the guard can edit the settings by
 hand. The CI check and the ruleset are the backstops for what reaches the forge.
 
+Every git call goes through one helper that switches off the programs a repository's configuration can
+name (a file system monitor, hooks, a signature checker, a textconv driver), refuses a bare
+repository found inside a checkout, and forbids the network, so looking at a cloned repository
+runs nothing in it. The Python side runs isolated (`python3 -I`): a module in the working directory or
+`PYTHONPATH` cannot replace the guard's code. A `python3` earlier on `PATH` still can.
+
 ## The run launcher
 
 `agentic-sdlc run` is a command a person or an agent starts; it runs apart from the hook. It
 creates a git worktree beside the checkout on a new branch `agent/<name>`, and starts Claude Code
 there in print mode (`--permission-mode auto --permission-prompts none --max-budget-usd <cap>`)
-or `codex exec --sandbox workspace-write --approve-for-me`, detached from the terminal. The agent
+or `codex exec --approve-for-me`, which keeps Codex's workspace-write sandbox, detached from the terminal. The agent
 inherits the environment of the shell that launched the run, credentials included, with
 `AGENTIC_SDLC_UNATTENDED=1` added. The record and the log of a run are files under
 `<git common dir>/agentic-sdlc/runs/`: the record holds the task text and the agent's command
-line in plain text, and the log holds whatever the agent printed. Keep secrets out of the task.
+line in plain text, and the log holds whatever the agent printed. The files are readable by
+their owner only. Keep secrets out of the task.
 Stopping a run signals only the supervisor that holds the run's lock and the process group the
 agent leads. The launcher needs macOS or Linux.
 
 ## Supply chain
 
 The runtime path is the Python standard library. Development dependencies are pinned in
-`uv.lock`. Workflow actions are pinned by commit sha.
+`uv.lock`, resolved with a seven-day release window (REVIEW-15). Workflow actions are pinned by commit
+sha, and the TruffleHog image by digest.

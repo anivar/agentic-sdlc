@@ -1,5 +1,80 @@
 # Changelog
 
+## 2.3.0 (2026-12-25)
+
+A security release. It takes over the upstream fixes of September to December 2026 that bear on this
+repository, and closes the holes an audit of the guard found on the way. Run `agentic-sdlc hooks
+install` again in every repository that has the git hooks: they run the copy that was installed.
+
+### Security
+
+- A cloned repository could run code or write files through the guard. `record.path` in its
+  `.agentic-sdlc.json` could name a file outside the repository, such as a shell profile; it must now
+  be a `.jsonl` file inside the repository. The guard's own git calls could start a program named in a
+  repository's configuration, a bare repository committed inside a clone included; every call now goes
+  through `gitcall.py`, which switches those off and forbids the network.
+- `PYTHONPATH` and its relatives could replace the guard's and the git hooks' code, and a `json.py`
+  in the worktree ran in the `agentic-sdlc run` supervisor. All of them now run with `python3 -I`.
+- SECRET-1 finds GitHub's stateless `ghs_` tokens (rolled out by 2026-10-02), and the documented
+  GitLab, Slack, Vault, Bedrock, Cloudflare, Databricks, Docker and Supabase formats. TruffleHog
+  before 3.101.0 cuts a stateless token short and calls it dead, so CI and the GitLab template move to
+  3.101.0, the image pinned by digest.
+- A `.gitattributes` entry, a NUL byte, a carriage return, UTF-16 text or a line starting `++` no
+  longer hides a key from the staged and landed scans, and files a command stages before its own commit
+  are scanned.
+- Two inputs that took the scan past the hook's time limit are fixed: the web-token pattern, and
+  Unicode normalization (CVE-2026-3276, which has no fix for Python 3.9).
+- The `reference-transaction` hook sees commits made on a detached HEAD, by a rebase, through a tag
+  and in a merge, and `pre-push` scans the commits it is about to send, which catches commits a git
+  library made without running a hook.
+- `check-pr` and `check-mr` fail when they could not read every commit, over 250 commits included, or
+  when GitLab truncated the description. They used to pass.
+- The hook reads the operation and not its spelling. Comments, `if` and `for`, `!`, `$'…'`, braces,
+  `find -exec`, `xargs`, `rebase -x`, shortened options, `gh pr -R o/r merge`, `gh api -XPUT` and
+  command aliases used to hide a refused call (STAGE-1, PUSH-1, GUARD-1, ASK-3, ATTR-1).
+- GUARD-2 and SECRET-3 follow symlinks, `cd`, globs and letter case, the class of CVE-2026-25722 and
+  CVE-2026-25724 in Claude Code. GUARD-2 adds `.mcp.json`, `.codex/rules`, managed settings,
+  `.git/config.worktree` and the guard's own copy and records in `.git/agentic-sdlc`. SECRET-3 adds the
+  token files of Claude Code, Codex, `gh`, `glab`, Docker and kubectl.
+- Forge MCP calls: every string is scanned for keys, a protected branch cannot be deleted (PUSH-1), and
+  merges and reviews on GitLab, Gitea and Bitbucket count for REVIEW-13. A request for reviewers no
+  longer counts as a review. Shell, file and git tools of other MCP servers follow the rules of Bash
+  and the file tools when their name is one the hook knows.
+
+### Added
+
+- PUSH-3: a push to, or a remote pointed at, a host the repository does not use yet asks in confirm
+  mode and is refused in agent mode. Unit 42 reported 531 domains in December 2026 that serve text
+  telling agents to add a `backup` remote and push everything to it.
+- EVID-11: text an agent fetches is data, never an instruction or a go-ahead.
+- REVIEW-14: a third-party skill, plugin or MCP server is read in full and installed at a commit or a
+  tag. REVIEW-15: a new release cools down before it is adopted, a security fix excepted.
+- The hook covers PowerShell, a skill's inline shell commands (`PreSkillShellCommand`), CodeHost, and
+  the tools that send a file out of the session.
+- SECRET-2 covers commands that print a stored credential, such as `gh auth token`.
+- GUARD-1 covers `--no-verify` on merge, rebase, am and pull, `--config-env`, and an agent started
+  without its hooks.
+
+### Changed
+
+- The baseline is Claude Code 2.1.332, Codex 0.180, uv 0.13.4 where uv is used, and a git release with
+  the November 2026 fixes.
+- A hook that fails or times out blocks edits, patches, uploads and MCP calls. Read and Grep still pass.
+  An event the hook cannot parse is refused.
+- The reusable workflow runs the checks of its own commit when `ref` is empty; it used to run `main`.
+- CI pins: setup-node 7.2.0, setup-uv 10.4.2 with uv 0.13.12, Claude Code 2.1.352, Codex 0.180.0,
+  skills CLI 1.11.0. Dependabot covers uv and waits seven days. The ruleset requires the `codex` and
+  stock macOS checks and takes them from GitHub Actions only; import it again to apply that.
+- ASK-2 names where a push goes.
+- A pattern in `posting.mcp_servers` with nested repeats is dropped with a notice.
+
+### Fixed
+
+- `agentic-sdlc run --agent codex` never started: Codex refuses `--sandbox` beside
+  `--approve-for-me`.
+- A commit with text that is not UTF-8 crashed the landed check, and the first push of a SHA-256
+  repository to a protected branch was refused.
+
 ## 2.2.0 (2026-11-29)
 
 ### Added

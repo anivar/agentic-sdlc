@@ -1500,7 +1500,7 @@
     {
       "id": "GUARD-1",
       "title": "Hook bypass flags are refused",
-      "statement": "An agent MUST NOT skip the repository's hooks: git commit or git push with --no-verify (or commit -n), or a shorter form of the flag git accepts, git -c or --config-env with core.hooksPath=…, include.path=… or an alias override on the command line, git config setting core.hooksPath or include.path, and git configuration set through the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_ and GIT_CONFIG_VALUE_ pairs, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM) are refused.",
+      "statement": "An agent MUST NOT skip the repository's hooks: git commit or git push with --no-verify (or commit -n), or a shorter form of the flag git accepts, git -c or --config-env with core.hooksPath=…, include.path=… or an alias override on the command line, git config setting core.hooksPath or include.path, and git configuration set through the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_ and GIT_CONFIG_VALUE_ pairs, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM) are refused. So are --no-verify on git merge, rebase, am and pull, a Python variable such as PYTHONPATH set on a git commit or push, which can replace the git hooks' own code, and a command that starts or sets an agent without the guard (claude --safe-mode, claude --bare, disableAllHooks in --settings, codex --disable hooks).",
       "mechanisms": [
         "hook",
         "skill"
