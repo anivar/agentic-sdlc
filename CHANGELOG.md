@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.3.0 (unreleased)
+
+### Added
+
+- The `cloud-sessions` skill (CLOUD-1 to CLOUD-3): how the rules, the skills and the guard reach a
+  Claude Code cloud session, a check of what loaded, gates the container cannot run reported as
+  not run, and one ask that releases the work.
+- TEST-8 to TEST-12: a check that could not run is not a pass, a missing value fails its
+  assertion, one run reports every failure, a guard is tested by an attempt to get round it, and a
+  check derives what it covers.
+- SLICE-9 (parallel work claims no taken number), SLICE-10 (a stacked change says what ran on it)
+  and DESIGN-6 (a definition has one home).
+- The rules block in `AGENTS-block.md` names TEST-8, CLOUD-1 and CLOUD-2. A repository that already
+  carries the block adds the line by hand.
+- `docs/research/2026-12-25-cloud-session-lessons.md` records the evidence for each rule.
+
 ## 2.2.0 (2026-11-29)
 
 ### Added

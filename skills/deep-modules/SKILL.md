@@ -17,7 +17,7 @@ metadata:
   version: 2.2.0
   tags: design, modules, interfaces, seams, testability, architecture
   derived_from: codebase-design (mattpocock/skills, MIT) for the glossary, deepening and design-it-twice; the consent rule for fan-out is the author's own
-  rules: DESIGN-1 DESIGN-2 DESIGN-3 DESIGN-4 DESIGN-5 TEST-1 DECIDE-1 VOICE-6
+  rules: DESIGN-1 DESIGN-2 DESIGN-3 DESIGN-4 DESIGN-5 DESIGN-6 TEST-1 DECIDE-1 VOICE-6
 ---
 
 # Deep modules
@@ -52,6 +52,7 @@ context, and the system boundary where test-first puts its mocks.
 | DESIGN-3 | Two adapters make a seam | One adapter is a hypothetical seam: indirection with no variation. Production plus test counts as two. |
 | DESIGN-4 | Replace tests after deepening | Old tests at the shallow modules become waste once tests at the deepened interface exist; delete them. New tests assert observable outcomes through the interface and survive internal refactors. |
 | DESIGN-5 | Design it twice, with consent | Ask before a fan-out. With consent, three or more agents each produce a radically different interface; compare on depth, locality and seam placement; recommend one, or a hybrid. Without consent, one design at a time. |
+| DESIGN-6 | A definition has one home | Edit the definition where it stands; do not add a later file that replaces it. In one file, two branches that change it conflict and a person sees both. In two files they merge cleanly and the last one loaded wins. |
 
 ## Designing for testability
 

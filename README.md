@@ -15,7 +15,7 @@ a mechanism that does not negotiate.
 
 ## This solution
 
-Thirteen skills that encode the process as rules an agent follows, and four mechanisms that
+Fourteen skills that encode the process as rules an agent follows, and four mechanisms that
 enforce the rules an agent must not be able to talk its way past:
 
 - a **hook for Claude Code and Codex** on every shell command that refuses tool attribution, bulk
@@ -72,6 +72,11 @@ Do not install both ways into Claude Code or Codex; the plugin already carries t
 carry Claude Code's `argument-hint` field, which the skills CLI tolerates; the claude.ai skill
 upload is not a supported path.
 
+**Claude Code in the cloud** (skills plus the hook): a plugin installed on your computer does not
+reach a cloud session. Turn it on for your claude.ai account, or install it in the environment's
+setup script; [`skills/cloud-sessions`](skills/cloud-sessions/SKILL.md) has both, and what a
+repository's own files can and cannot carry.
+
 **Every agent and every person**, the git hooks, from inside a repository:
 
 ```bash
@@ -127,12 +132,13 @@ not run Windows, so Windows behaviour is not verified on every change.
 | `grill-plan` | Rounds of numbered questions over the settled frontier, each with a recommended answer; facts looked up, decisions put to the decider | GRILL-1 to GRILL-3 |
 | `decision-records` | Glossary, decision records and dated research documents, as tables with calibration, naming systems and roles, never people | DECIDE-1 to DECIDE-6 |
 | `cut-tickets` | One ticket per real work item with acceptance and blockers, no identifiers or names, full links, published only after approval | TICKET-1 to TICKET-6 |
-| `test-first` | Seams agreed first, red before green, expected values from an independent source, mocks at boundaries only, commits gated on exit codes | TEST-1 to TEST-7 |
-| `thin-slices` | One pull request per step, nothing half-done, scope held, staging by path, one decision per commit, push and post, secrets never printed, hooks never skipped | SLICE-1 to SLICE-8, STAGE-1, PUSH-1, PUSH-2, SECRET-1 to SECRET-3, PROD-1, ASK-1 to ASK-3, AGENT-1, TRACE-1, TRACE-2, GUARD-1 |
-| `deep-modules` | The vocabulary and moves for deep modules: interface as the test surface, two adapters make a seam, design it twice with consent | DESIGN-1 to DESIGN-5 |
+| `test-first` | Seams agreed first, red before green, expected values from an independent source, mocks at boundaries only, commits gated on exit codes, a check that could not run is not a pass, a guard is attacked as the caller it restrains | TEST-1 to TEST-12 |
+| `thin-slices` | One pull request per step, nothing half-done, scope held, staging by path, one decision per commit, push and post, secrets never printed, hooks never skipped, no taken number, a stacked change says what ran on it | SLICE-1 to SLICE-10, STAGE-1, PUSH-1, PUSH-2, SECRET-1 to SECRET-3, PROD-1, ASK-1 to ASK-3, AGENT-1, TRACE-1, TRACE-2, GUARD-1 |
+| `deep-modules` | The vocabulary and moves for deep modules: interface as the test surface, two adapters make a seam, design it twice with consent, one home for each definition | DESIGN-1 to DESIGN-6 |
 | `setup-conventions` | One-time repository setup: the rules block, tracker and conventions files, the hook config, and the forge's check (workflow and ruleset, or the GitLab job) as a pull request; the rules block goes in `AGENTS.md` with an `@AGENTS.md` line in `CLAUDE.md` | SETUP-1 to SETUP-3, AGENT-1 |
 | `unattended-runs` | A run nobody watches, in Claude Code or Codex: the launch flags, a finish condition, a spend cap and a branch of its own, refused calls held for a person, and a run report in a file | RUN-1 to RUN-4 |
 | `session-handoff` | Work across sessions and compactions: a progress file and a JSON feature list, a start-up routine, one feature at a time passing on recorded evidence, settled decisions written when settled, lasting knowledge moved to the repository | HANDOFF-1 to HANDOFF-5 |
+| `cloud-sessions` | Claude Code in a cloud container: how the rules, the skills and the guard get there, a check of what loaded, gates the container cannot run reported as not run, one ask that releases the work | CLOUD-1 to CLOUD-3 |
 
 ### Mechanisms
 

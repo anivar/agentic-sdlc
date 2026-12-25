@@ -15,7 +15,7 @@ metadata:
   version: 2.2.0
   tags: tdd, testing, seams, mocking, integration-tests
   derived_from: tdd (mattpocock/skills, MIT) for the seam-first loop, the pre-agreed seams, the independent source of expected values and the good-and-bad-tests catalogue; the gating, shared-state and repair rules (TEST-5 to TEST-7) are the author's own
-  rules: TEST-1 TEST-2 TEST-3 TEST-4 TEST-5 TEST-6 TEST-7 REVIEW-4 DESIGN-2 EVID-5 SLICE-3 SLICE-4
+  rules: TEST-1 TEST-2 TEST-3 TEST-4 TEST-5 TEST-6 TEST-7 TEST-8 TEST-9 TEST-10 TEST-11 TEST-12 REVIEW-4 DESIGN-2 EVID-5 SLICE-3 SLICE-4
 ---
 
 # Test first
@@ -34,6 +34,11 @@ section applies on every cycle. Read the glossary first so test names use the pr
 | TEST-5 | Gate on exit codes | `check && test` first; the commit follows on its own go-ahead, gated on the exit codes (`just check && git commit` once the yes is given). A check whose failure is printed and ignored gates nothing. After a pass on unchanged code, do not re-run for reassurance (SLICE-4). |
 | TEST-6 | Suites one at a time against shared state | A number that moves between identical runs is a harness artefact (EVID-5). Run suites that share a database one at a time; compare named failures, not counts. |
 | TEST-7 | Enumerate branches before repairing | List the branches the code takes before touching a failing test. A better-shaped test often beats a patched one. Confirm with the mutation check (REVIEW-4). |
+| TEST-8 | A check that could not run is not a pass | Exit 1 for a finding, 2 for "could not check": no `jq`, an unset secret, an empty term list, a pattern that does not compile. A skipped CI job is not a passing one; make the required job fail on a missing input. |
+| TEST-9 | A missing value fails its assertion | `IF a <> b THEN RAISE` does not raise when either side is NULL; write `IS DISTINCT FROM`. The same hole is a NaN comparison or a lookup that returns nothing. Switch off the code that sets the value: the test must fail. |
+| TEST-10 | One run reports every failure | Record the failure, undo its side effects, go on. The runner fails on a recorded failure as well as on a non-zero exit, and a file that fails twice on purpose proves both are seen. In a cloud session each extra round costs a full setup. |
+| TEST-11 | A guard is tested by an attempt to get round it | Run as the restrained role, not as an owner or a superuser. Try to forge the guard's state, run its check early, and change the context after it passed. A test that only shows the honest path passes on a guard anyone can skip. |
+| TEST-12 | A check derives what it covers | "Every table with an event-time column has the guard", read from the catalogue, not a list of tables someone adds to. Add an uncovered member once and see the check fail. |
 
 ## What a good test is
 
