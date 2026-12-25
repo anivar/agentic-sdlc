@@ -32,7 +32,7 @@ ENVIRONMENT = {
 }
 # What a command that prints a diff needs as well. --text also keeps a "-diff" or "binary"
 # attribute from hiding the content.
-DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--text")
+DIFF_FLAGS = ("--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0")
 FAILED = -1
 
 
@@ -50,6 +50,7 @@ def run(cwd: Path | str | None, *args: str, timeout: float = 5) -> tuple[int, st
     try:
         result = subprocess.run(
             argv(cwd, *args),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
             check=False,

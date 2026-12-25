@@ -9,13 +9,17 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import registry
+from . import gitcall, registry
+
+try:  # the parser moved in 3.11, and the old name warns
+    from re import _parser as sre_parse  # type: ignore[attr-defined]
+except ImportError:
+    import sre_parse  # type: ignore[no-redef]
 
 CONFIG_NAME = ".agentic-sdlc.json"
 SCANNERS = ("trufflehog", "none")
@@ -203,6 +207,13 @@ class Config:
         return self.record_decisions or self.shadow or _env_flag("AGENTIC_SDLC_RECORD")
 
 
+def _shown(value: object) -> str:
+    """A name from the configuration as it appears in a problem. Problems reach the decision
+    record and the terminal, so anything but a plain name is quoted, escaped and cut."""
+    name = str(value)
+    return name if re.fullmatch(r"[\w.$-]{1,60}", name) else ascii(name)[:60]
+
+
 def _merge(base: list[str], extra: list[str]) -> list[str]:
     out = list(base)
     for item in extra:
@@ -234,10 +245,10 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
     }
     for key in data:
         if key not in known_top:
-            problems.append(f"unknown key {key}")
+            problems.append(f"unknown key {_shown(key)}")
     version = data.get("version", 1)
     if version != 1:
-        problems.append(f"unsupported version {version!r}; expected 1")
+        problems.append(f"unsupported version {_shown(version)}; expected 1")
 
     branches = data.get("protected_branches")
     if branches is not None:
@@ -313,7 +324,9 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
                     try:
                         compiled.append(marker_pattern(marker))
                     except re.error as exc:
-                        problems.append(f"production.markers {marker!r} is not a pattern: {exc}")
+                        problems.append(
+                            f"production.markers {_shown(marker)} is not a pattern: {exc}"
+                        )
                 cfg.production_markers = compiled
             else:
                 problems.append("production.markers must be an array of strings")
@@ -361,7 +374,10 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
         cfg.record_shadow = _flag(record, "shadow", False, problems, "record")
         path_value = record.get("path", "")
         if isinstance(path_value, str):
-            cfg.record_path = path_value
+            if path_value and not _record_name(path_value):
+                problems.append("record.path must name a .jsonl file")
+            else:
+                cfg.record_path = path_value
         else:
             problems.append("record.path must be a string")
     else:
@@ -371,7 +387,7 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
     if isinstance(unattended, dict):
         for key in unattended:
             if key != "push_branches":
-                problems.append(f"unknown key unattended.{key}")
+                problems.append(f"unknown key unattended.{_shown(key)}")
         pushes = unattended.get("push_branches", [])
         if _is_str_list(pushes):
             cfg.unattended_push = [p.strip() for p in pushes if p.strip()]
@@ -384,7 +400,7 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
     if isinstance(review, dict):
         for key in review:
             if key != "separate_sessions":
-                problems.append(f"unknown key review.{key}")
+                problems.append(f"unknown key review.{_shown(key)}")
         separate = review.get("separate_sessions", False)
         if isinstance(separate, bool):
             cfg.separate_sessions = separate
@@ -397,7 +413,7 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
     if isinstance(posting, dict):
         for key in posting:
             if key not in ("extra_commands", "mcp_servers"):
-                problems.append(f"unknown key posting.{key}")
+                problems.append(f"unknown key posting.{_shown(key)}")
         extra = posting.get("extra_commands", [])
         if _is_str_list(extra):
             cfg.extra_posting_commands = list(extra)
@@ -405,7 +421,12 @@ def from_dict(data: dict[str, Any], source: Path | None = None) -> Config:
             problems.append("posting.extra_commands must be an array of strings")
         servers = posting.get("mcp_servers", [])
         if _is_str_list(servers) and all(_compiles(p) for p in servers):
-            cfg.mcp_forge_servers = [p for p in servers if p.strip()]
+            cfg.mcp_forge_servers = [p for p in servers if p.strip() and not _slow(p)]
+            if any(_slow(p) for p in servers):
+                problems.append(
+                    f"posting.mcp_servers patterns are at most {PATTERN_LIMIT} characters with no "
+                    "repeat inside a repeat; the others were dropped"
+                )
         else:
             problems.append("posting.mcp_servers must be an array of regular expressions")
     else:
@@ -421,6 +442,29 @@ def _compiles(pattern: str) -> bool:
     return True
 
 
+PATTERN_LIMIT = 200
+
+
+def _slow(pattern: str) -> bool:
+    """A server-name pattern that could take exponential time: too long, or a variable repeat
+    or an alternative inside another repeat. The hook matches it on every MCP call."""
+    try:
+        return len(pattern) > PATTERN_LIMIT or _nested_repeat(sre_parse.parse(pattern), False)
+    except (re.error, RecursionError):
+        return True
+
+
+def _nested_repeat(node: Any, inside: bool) -> bool:
+    if isinstance(node, tuple) and len(node) == 2 and "REPEAT" in str(node[0]):
+        low, high, body = node[1]
+        return (inside and low != high) or _nested_repeat(body, inside or int(high) > 1)
+    if isinstance(node, tuple) and len(node) == 2 and str(node[0]) == "BRANCH" and inside:
+        return True
+    if isinstance(node, (tuple, list, sre_parse.SubPattern)):
+        return any(_nested_repeat(child, inside) for child in node)
+    return False
+
+
 def _quiet_rule(entry: Any, problems: list[str]) -> dict[str, Any] | None:
     """One quiet_rules entry as {"rule": id, "until": date}, or None with a problem noted.
     Only an ask rule can be quieted; an expired entry is kept but warns, so a quiet period
@@ -434,7 +478,7 @@ def _quiet_rule(entry: Any, problems: list[str]) -> dict[str, Any] | None:
         return None
     known = registry.by_id()
     if rule not in known:
-        problems.append(f"confirm.quiet_rules names unknown rule {rule}")
+        problems.append(f"confirm.quiet_rules names unknown rule {_shown(rule)}")
         return None
     if known[rule].get("decision") == "deny":
         problems.append(f"confirm.quiet_rules cannot suppress deny rule {rule}")
@@ -445,7 +489,7 @@ def _quiet_rule(entry: Any, problems: list[str]) -> dict[str, Any] | None:
     try:
         until_date = date.fromisoformat(until)
     except ValueError:
-        problems.append(f"confirm.quiet_rules until must be a YYYY-MM-DD date, got {until!r}")
+        problems.append(f"confirm.quiet_rules until must be a YYYY-MM-DD date, got {_shown(until)}")
         return None
     if until_date < datetime.now(timezone.utc).date():
         problems.append(f"confirm.quiet_rules entry for {rule} expired on {until_date}")
@@ -462,6 +506,28 @@ def _flag(obj: dict[str, Any], key: str, default: bool, problems: list[str], sec
 
 def _is_str_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _record_name(value: str) -> bool:
+    return value.endswith(".jsonl") and value.isprintable()
+
+
+def contained_record_path(value: str, cwd: Path) -> Path | None:
+    """The file record.path names, when the hook may append to it, else None. The value comes
+    from a file anyone can commit, so after links are resolved it must be a .jsonl file inside
+    the worktree or the git directory (the folder itself outside a repository), and be new or a
+    regular file."""
+    if not _record_name(value):
+        return None
+    roots = [root for root in (git_toplevel(cwd), git_common_dir(cwd)) if root] or [cwd]
+    try:
+        path = (cwd / value).resolve()
+        inside = any(root.resolve() in path.parents for root in roots)
+        if inside and _record_name(path.name) and (path.is_file() or not path.exists()):
+            return path
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None
 
 
 def find_config_file(cwd: Path) -> Path | None:
@@ -483,20 +549,8 @@ def find_config_file(cwd: Path) -> Path | None:
 
 def _git_line(cwd: Path, *args: str) -> str | None:
     """The first line git prints for a read-only query, or None when git fails or is absent."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(cwd), *args],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0:
-        return None
-    line = out.stdout.strip()
-    return line or None
+    code, out = gitcall.run(cwd, *args)
+    return (out.strip() or None) if code == 0 else None
 
 
 # Per-directory answers to the two git path queries, and parsed configs by (path, mtime).
@@ -540,6 +594,10 @@ def load(cwd: Path) -> Config:
         if cached is not None and cached[0] == mtime:
             return cached[1]
     cfg = _parse_file(path)
+    if cfg.record_path and contained_record_path(cfg.record_path, cwd) is None:
+        cfg.problems.append(
+            "record.path must stay inside the repository; the default record is used"
+        )
     if mtime is not None:
         _CONFIG_CACHE[path] = (mtime, cfg)
     return cfg

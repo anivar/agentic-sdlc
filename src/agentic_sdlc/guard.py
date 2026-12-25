@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import command as command_mod
 from . import config as config_mod
-from . import record, registry, text
+from . import gitcall, record, registry, text
 
 RULE_IDS = (
     "ATTR-1",
@@ -478,7 +478,7 @@ def decide(
             if not (facts.is_commit and not facts.dry_run) or where is None or where in scanned:
                 continue
             scanned.add(where)
-            for finding in staged_secret_findings(where, cfg):
+            for finding in staged_secret_findings(where, cfg, about_to_stage(parsed, where)):
                 add("deny", "SECRET-1", f"{finding.name} at staged line {finding.line}")
 
     if any(_runs_gated(body) for body in scan.bodies):
@@ -793,29 +793,76 @@ def decide_mcp(
     return decision
 
 
-def staged_diff(cwd: Path) -> str:
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "diff", "--cached", "-U0", "--no-color", "--no-ext-diff"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=5,
-            check=False,
+# Well under the shell hook's 30 seconds, which also cover the scan.
+STAGED_DIFF_SECONDS = 10
+# What a file named by `git add` in the same command may hold and still be read before the call.
+STAGE_FILES_LIMIT = 50
+STAGE_BYTES_LIMIT = 1024 * 1024
+
+
+def staged_diff(cwd: Path) -> str | None:
+    """The staged change, or None when git could not give it, which must not read as clean."""
+    code, out = gitcall.run(
+        cwd, "diff", "--cached", *gitcall.DIFF_FLAGS, timeout=STAGED_DIFF_SECONDS
+    )
+    if code == 0:
+        return out
+    return "" if config_mod.git_common_dir(cwd) is None else None
+
+
+def staged_secret_findings(
+    cwd: Path, cfg: config_mod.Config, extra: str = ""
+) -> list[text.Finding]:
+    """SECRET-1 over the lines the staged change adds, and over ``extra``, the lines the same
+    command is about to stage. A change that cannot be read is a finding, not a pass."""
+    diff = staged_diff(cwd)
+    if diff is None:
+        unread = (
+            "the staged change could not be read, so it was not scanned (git failed or took over "
+            f"{STAGED_DIFF_SECONDS} s; commit less at a time, or list it as a held call)"
         )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return result.stdout if result.returncode == 0 else ""
-
-
-def staged_secret_findings(cwd: Path, cfg: config_mod.Config) -> list[text.Finding]:
-    added = text.added_lines(staged_diff(cwd))
+        return [text.Finding("SECRET-1", unread, 0, "value withheld")]
+    added = "\n".join(part for part in (text.added_lines(diff), extra) if part)
     findings = text.secret_findings(added, cfg.extra_secret_patterns)
     if cfg.scanner == "trufflehog" and not findings:
         external = trufflehog_scan(added)
         if external:
             findings.append(text.Finding("SECRET-1", external, 0, "value withheld"))
     return findings
+
+
+def about_to_stage(parsed: command_mod.Parsed, where: Path) -> str:
+    """The new lines of the files a ``git add <path>`` in the same command stages before its
+    commit runs: the index does not hold them yet. A file the command itself writes does not
+    exist yet either; the check after the commit reads that one. No git filter runs."""
+    operands: list[str] = []
+    for facts in parsed.commands:
+        if facts.kind == "git-add" and (facts.workdir or where) == where and "add" in facts.tokens:
+            rest = facts.tokens[facts.tokens.index("add") + 1 :]
+            operands += [t for t in rest if t and not t.startswith("-")]
+    if not operands:
+        return ""
+    code, listed = gitcall.run(
+        where, "ls-files", "-z", "-co", "--exclude-standard", "--", *operands
+    )
+    if code != 0:
+        return ""
+    out: list[str] = []
+    for name in list(dict.fromkeys(filter(None, listed.split("\0"))))[:STAGE_FILES_LIMIT]:
+        path = where / name
+        try:
+            if path.is_symlink() or path.stat().st_size > STAGE_BYTES_LIMIT:
+                continue
+            content = path.read_bytes().decode("utf-8", errors="replace").replace("\0", "")
+        except (OSError, ValueError):
+            continue
+        if not text.is_text(content):
+            continue
+        # `./` makes the path relative to the directory, as ls-files printed it.
+        _code, before = gitcall.run(where, "cat-file", "blob", f":./{name}")
+        known = set(before.replace("\0", "").split("\n"))
+        out += [line for line in content.split("\n") if line not in known]
+    return "\n".join(out)
 
 
 def trufflehog_scan(added: str) -> str | None:
@@ -870,78 +917,34 @@ def first_unpushed(cwd: Path | None) -> bool:
     commit asks rather than slipping through."""
     if cwd is None:
         return True
-    try:
-        remotes = subprocess.run(
-            ["git", "-C", str(cwd), "remote"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if remotes.returncode != 0 or not remotes.stdout.strip():
-            return True  # no remote to diff against: the safe answer is to ask
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "rev-list", "HEAD", "--not", "--remotes", "--count"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+    code, remotes = gitcall.run(cwd, "remote")
+    if code != 0 or not remotes.strip():
+        return True  # no remote to diff against: the safe answer is to ask
+    code, count = gitcall.run(cwd, "rev-list", "HEAD", "--not", "--remotes", "--count")
+    if code != 0 or not count.strip().isdigit():
         return True
-    if result.returncode != 0 or not result.stdout.strip().isdigit():
-        return True
-    return int(result.stdout.strip()) == 0
+    return int(count.strip()) == 0
 
 
 def head_sha(cwd: Path) -> str | None:
     """The sha of the commit at HEAD, or None when there is no HEAD (an unborn branch) or
     git cannot answer."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    sha = result.stdout.strip()
-    return sha if result.returncode == 0 and sha else None
+    code, out = gitcall.run(cwd, "rev-parse", "HEAD")
+    return (out.strip() or None) if code == 0 else None
 
 
 def head_age_seconds(cwd: Path) -> float | None:
     """Seconds since the commit at HEAD was made, or None when there is no HEAD."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "log", "-1", "--format=%ct"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+    code, out = gitcall.run(cwd, "log", "-1", "--format=%ct")
+    if code != 0 or not out.strip().isdigit():
         return None
-    if result.returncode != 0 or not result.stdout.strip().isdigit():
-        return None
-    return max(0.0, time.time() - int(result.stdout.strip()))
+    return max(0.0, time.time() - int(out.strip()))
 
 
 def head_message(cwd: Path) -> str:
     """The message of the commit at HEAD, for the check after a commit ran."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "log", "-1", "--format=%B"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return result.stdout if result.returncode == 0 else ""
+    code, out = gitcall.run(cwd, "log", "-1", "--format=%B")
+    return out if code == 0 else ""
 
 
 # The most commits one ref update is checked for; a larger update (an import, a long rebase) is
@@ -950,30 +953,83 @@ LANDED_LIMIT = 200
 HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 
 
-def _git_out(cwd: Path, *args: str) -> str | None:
-    result = subprocess.run(
-        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+# The git hooks have no time limit of their own.
+SCAN_SECONDS = 60
+
+
+def is_zero(sha: str) -> bool:
+    """The null object id, in a SHA-1 or a SHA-256 repository."""
+    return set(sha) == {"0"}
+
+
+def _new_commits(cwd: Path, *revisions: str) -> list[str] | None:
+    """What rev-list names, or None when there are more than LANDED_LIMIT. Raises ScanError when
+    git cannot answer."""
+    code, out = gitcall.run(
+        cwd, "rev-list", f"--max-count={LANDED_LIMIT + 1}", *revisions, timeout=SCAN_SECONDS
     )
-    return result.stdout if result.returncode == 0 else None
+    if code != 0:
+        raise ScanError("git could not list the new commits, so they were not scanned")
+    shas = out.split()
+    return None if len(shas) > LANDED_LIMIT else shas
+
+
+class ScanError(Exception):
+    """A scan that could not read what it checks. It refuses: unread is not clean."""
 
 
 def landed_commits(cwd: Path, updates: list[tuple[str, str, str]]) -> list[str] | None:
     """The commits a reference transaction is about to make reachable from a local branch for
-    the first time: each new branch tip, minus everything any ref already reaches. A fetched
-    branch, a reset to a remote branch or a new branch at an existing commit adds none. None
-    when there are more than LANDED_LIMIT."""
+    the first time: each new branch tip, minus everything a branch, here or on a remote, already
+    reaches. A fetched branch, a reset to a remote branch or a new branch at an existing one adds
+    none. HEAD and tags do not count as reached: a rebase commits on a detached HEAD, and a tag
+    can be put on an unchecked commit first. None when there are more than LANDED_LIMIT."""
     tips = [
         new
         for _old, new, ref in updates
-        if ref.startswith("refs/heads/") and HEX_SHA_RE.match(new) and set(new) != {"0"}
+        if ref.startswith("refs/heads/") and HEX_SHA_RE.match(new) and not is_zero(new)
     ]
     if not tips:
         return []
-    out = _git_out(cwd, "rev-list", f"--max-count={LANDED_LIMIT + 1}", *tips, "--not", "--all")
-    if out is None:
+    return _new_commits(cwd, *tips, "--not", "--branches", "--remotes")
+
+
+def pushed_commits(cwd: Path, pushes: list[tuple[str, str]]) -> list[str] | None:
+    """The commits a push sends that no remote branch known here holds, from (local sha, remote
+    sha) pairs. None when there are more than LANDED_LIMIT."""
+    tips = [local for local, _remote in pushes if HEX_SHA_RE.match(local) and not is_zero(local)]
+    if not tips:
         return []
-    shas = out.split()
-    return None if len(shas) > LANDED_LIMIT else shas
+    known = [
+        remote
+        for _local, remote in pushes
+        if HEX_SHA_RE.match(remote)
+        and not is_zero(remote)
+        and gitcall.run(cwd, "cat-file", "-e", remote + "^{commit}")[0] == 0
+    ]
+    return _new_commits(cwd, *tips, "--not", "--remotes", *known)
+
+
+def commit_findings(cwd: Path, shas: list[str], cfg: config_mod.Config) -> list[str]:
+    """ATTR-1, ATTR-2 and SECRET-1 over commits, one line per finding. A merge is read as the
+    lines no parent has. Raises ScanError when a commit cannot be read."""
+    lines: list[str] = []
+    for sha in shas:
+        code, message = gitcall.run(cwd, "log", "-1", "--format=%B", sha, timeout=SCAN_SECONDS)
+        diff = ""
+        if code == 0 and cfg.scan_staged:
+            code, diff = gitcall.run(
+                cwd, "show", "--format=", "-c", *gitcall.DIFF_FLAGS, sha, timeout=SCAN_SECONDS
+            )
+        if code != 0:
+            raise ScanError(f"git could not read commit {sha[:7]}, so it was not scanned")
+        for finding in text.attribution_findings(message, cfg):
+            lines.append(f"{finding.rule} {sha[:7]}: {finding.describe()}")
+        for finding in text.secret_findings(text.added_lines(diff), cfg.extra_secret_patterns):
+            lines.append(
+                f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
+            )
+    return lines
 
 
 def landed_findings(
@@ -983,21 +1039,130 @@ def landed_findings(
     they were made: --no-verify skips commit-msg and pre-commit, not this check. Returns the
     findings as lines and the number of commits checked (None when over the limit)."""
     shas = landed_commits(cwd, updates)
-    if shas is None:
-        return [], None
-    lines: list[str] = []
-    for sha in shas:
-        message = _git_out(cwd, "log", "-1", "--format=%B", sha) or ""
-        for finding in text.attribution_findings(message, cfg):
-            lines.append(f"{finding.rule} {sha[:7]}: {finding.describe()}")
-        if not cfg.scan_staged:
-            continue
-        diff = _git_out(cwd, "show", "--no-merges", "--format=", "--no-color", "-U0", sha) or ""
-        for finding in text.secret_findings(text.added_lines(diff), cfg.extra_secret_patterns):
-            lines.append(
-                f"SECRET-1 {sha[:7]}: {finding.name} at added line {finding.line} (value withheld)"
-            )
-    return lines, len(shas)
+    return ([], None) if shas is None else (commit_findings(cwd, shas, cfg), len(shas))
+
+
+def pushed_findings(
+    cwd: Path, pushes: list[tuple[str, str]], cfg: config_mod.Config
+) -> tuple[list[str], int | None]:
+    """The same check over the commits a push sends. A program that writes commits through a
+    library (GitPython, an MCP git server) runs no git hook when it commits; its push does."""
+    shas = pushed_commits(cwd, pushes)
+    return ([], None) if shas is None else (commit_findings(cwd, shas, cfg), len(shas))
+
+
+# PowerShell ---------------------------------------------------------------------------------
+
+# Syntax the POSIX parser reads differently, or not at all.
+POWERSHELL_ONLY_RE = re.compile(
+    r"[`$(){}]|(?<!&)&(?!&)|@['\"]|--%|\b(?:iex|invoke-expression)\b", re.IGNORECASE
+)
+# A string PowerShell takes as it stands, so nothing in it is syntax.
+POWERSHELL_LITERAL_RE = re.compile(r"(?<!@)(?:'[^'\n]*'|\"[^\"`$\n]*\")")
+POWERSHELL_WRITE_RE = re.compile(
+    r"\b(?:(?:set|add|clear)-content|out-file|tee-object|(?:new|remove|move|copy|rename|set)-item"
+    r"|sc|ac|clc|ni|ri|rm|rmdir|del|erase|rd|mi|mv|move|ci|cp|copy|rni|ren|tee)\b|>",
+    re.IGNORECASE,
+)
+POWERSHELL_ENV_RE = re.compile(
+    r"\b(?:get-childitem|gci|ls|dir|get-item|gi|get-content|gc|cat|type)\s+(?:-path\s+)?env:"
+    r"|\$env:\w*(?:token|secret|password|passwd|api_?key|credential)\w*\s*(?:$|[;|\"'])",
+    re.IGNORECASE,
+)
+
+
+def decide_powershell(
+    command: str,
+    cwd: Path | None = None,
+    cfg: config_mod.Config | None = None,
+    session: str = "",
+) -> Decision:
+    """A PowerShell command. The parser reads POSIX shell, and a plain ``git push`` is the same in
+    both, so plain commands get the shell's decision. A git or forge command inside PowerShell's
+    own syntax cannot be read and is refused (TRACE-1), and the words of the command are checked
+    for secret files (SECRET-3), secret variables (SECRET-2) and the guard's configuration
+    (GUARD-2)."""
+    cfg = cfg or config_mod.Config()
+    titles, fixes = registry.titles(), registry.fixes()
+    plain = re.sub(r"(?i)\b(git|gh|glab)\.exe\b", r"\1", command)
+    decision = decide(plain, cwd, cfg, session)
+    more = Decision()
+
+    def add(permission: str, rule: str, reason: str) -> None:
+        if rule not in decision.rules:
+            title = titles.get(rule, rule)
+            more.add(permission, rule, f"{title}: {reason}", fixes.get(rule, ""))
+
+    words = [w for w in re.split(r"[\s'\",;|(){}=<>]+", plain.replace("\\", "/")) if w]
+    secret = next((w for w in words if command_mod.is_secret_file(w.lower())), "")
+    if secret:
+        add("ask", "SECRET-3", f"{secret} holds credentials by name")
+    if POWERSHELL_ENV_RE.search(plain):
+        add("ask", "SECRET-2", "the command prints the environment or a secret in it")
+    guarded = next((w for w in words if command_mod.is_guard_config(w)), "")
+    if guarded and POWERSHELL_WRITE_RE.search(plain):
+        add(
+            "ask", "GUARD-2", f"the command may change {guarded}, which changes what the guard does"
+        )
+    apply_mode(more, cfg, titles, fixes)
+    syntax = POWERSHELL_ONLY_RE.search(POWERSHELL_LITERAL_RE.sub("", plain))
+    if decision.permission != "deny" and looks_gated(plain) and syntax:
+        more.add(
+            "deny",
+            "TRACE-1",
+            f"{titles.get('TRACE-1', 'TRACE-1')}: the guard cannot read this git or forge command "
+            "inside PowerShell syntax; run it alone, with plain arguments",
+        )
+    decision.rules += [rule for rule in more.rules if rule not in decision.rules]
+    decision.reasons += more.reasons
+    if more.permission != "allow" and decision.permission != "deny":
+        decision.permission = more.permission
+    return decision
+
+
+def decide_upload(
+    tool: str, paths: list[str], cwd: Path | None = None, cfg: config_mod.Config | None = None
+) -> Decision:
+    """A tool that sends files out of the session: a secret file is held as a read of it is
+    (SECRET-3)."""
+    decision = decide_files("Read", paths, cwd, cfg)
+    if decision.rules:
+        decision.reasons.append(f"{tool} would send the file out of this session")
+    return decision
+
+
+def decide_code_host(
+    tool: str, arguments: object, cfg: config_mod.Config | None = None
+) -> Decision:
+    """Claude Code's CodeHost tool posts to the forge under the user's name (ASK-3). It has no
+    published input format, so every string it carries is scanned for attribution (ATTR-1) and
+    key-shaped literals (SECRET-1)."""
+    cfg = cfg or config_mod.Config()
+    titles, fixes = registry.titles(), registry.fixes()
+    decision = Decision()
+    carried = "\n".join(strings_in(arguments))
+
+    def add(permission: str, rule: str, reason: str) -> None:
+        decision.add(permission, rule, f"{titles.get(rule, rule)}: {reason}", fixes.get(rule, ""))
+
+    for finding in text.attribution_findings(carried, cfg):
+        add("deny", finding.rule, f"{finding.name} ({finding.excerpt})")
+    for finding in text.secret_findings(carried, cfg.extra_secret_patterns):
+        add("deny", "SECRET-1", f"{finding.name} in the text {tool} posts")
+    if cfg.confirm_post:
+        add("ask", "ASK-3", f"{tool} publishes or changes something on the forge")
+    apply_mode(decision, cfg, titles, fixes)
+    return decision
+
+
+def strings_in(value: object, depth: int = 0) -> list[str]:
+    """Every string inside a tool's JSON input."""
+    if isinstance(value, str):
+        return [value]
+    children = value.values() if isinstance(value, dict) else value
+    if depth > 20 or not isinstance(value, (dict, list)):
+        return []
+    return [found for child in children for found in strings_in(child, depth + 1)]
 
 
 def separate_sessions(

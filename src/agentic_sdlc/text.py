@@ -87,8 +87,12 @@ _CONFUSABLES = {
 def _normalize(line: str) -> str:
     """The line as the patterns should see it: NFKD, format characters (zero-width joiners
     and spaces, the soft hyphen) removed, confusable letters as ASCII."""
+    if line.isascii():
+        return line
     out = []
-    for ch in unicodedata.normalize("NFKD", line):
+    # One character at a time: normalizing a long run of combining marks takes quadratic time in
+    # interpreters without the fix for CVE-2026-3276, and 3.9 has none.
+    for ch in (c for raw in line for c in unicodedata.normalize("NFKD", raw)):
         if unicodedata.category(ch) == "Cf":
             continue
         out.append(_CONFUSABLES.get(ch, ch))
@@ -144,9 +148,23 @@ def attribution_findings(text: str, cfg: config_mod.Config | None = None) -> lis
 SECRET_PATTERNS: list[tuple[str, str]] = [
     ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     ("GitHub token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
+    # Installation tokens since 2026: the app id and a signed JWT. The header is enough, so a
+    # token cut short still counts.
+    ("GitHub App token", r"\bghs_[A-Za-z0-9-]{1,40}_eyJ[A-Za-z0-9_-]{16,}"),
     ("GitHub fine-grained token", r"\bgithub_pat_[A-Za-z0-9_]{22,}\b"),
-    ("GitLab token", r"\bglpat-[A-Za-z0-9_-]{20,}\b"),
+    (
+        "GitLab token",
+        r"\bgl(?:pat|dt|rt|ptt|soat|ft|imt|agent|cbt|oas|ffct)-[A-Za-z0-9_-]{20,}",
+    ),
     ("Slack token", r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    ("Slack app token", r"\bxapp-[0-9]-[A-Z0-9]{8,}-[0-9]{8,}-[a-z0-9]{32,}\b"),
+    ("Slack refresh token", r"\bxoxe-[0-9]-[A-Za-z0-9]{100,}\b"),
+    ("Vault token", r"\bhv[sb]\.[A-Za-z0-9_-]{90,}"),
+    ("AWS Bedrock key", r"\bABSK[A-Za-z0-9+/]{109,}={0,2}"),
+    ("Cloudflare token", r"\bcf(?:k|ut|at|ast)_[A-Za-z0-9]{40}[a-f0-9]{8}\b"),
+    ("Databricks token", r"\bdapi[0-9a-f]{32}\b"),
+    ("Docker token", r"\bdckr_[po]at_[A-Za-z0-9_-]{27,}"),
+    ("Supabase token", r"\bsbp_[a-f0-9]{40}\b"),
     ("Google API key", r"\bAIza[0-9A-Za-z_-]{35}\b"),
     ("Stripe key", r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b"),
     ("OpenAI-style key", r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b"),
@@ -157,7 +175,12 @@ SECRET_PATTERNS: list[tuple[str, str]] = [
         "private key block",
         r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----",
     ),
-    ("JSON web token", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    # The look-behind starts one attempt per run of token characters. A word boundary starts one
+    # at every hyphen, which took minutes on a long line.
+    (
+        "JSON web token",
+        r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+    ),
     (
         "secret assignment",
         r"(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|"
@@ -180,7 +203,7 @@ def secret_findings(text: str, extra_patterns: Iterable[str] = ()) -> list[Findi
         except re.error:
             continue
     findings: list[Finding] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
         for name, pattern in compiled:
             match = pattern.search(line)
             if not match:
@@ -306,13 +329,57 @@ def has_contents_list(body: str) -> bool:
     return False
 
 
+HUNK_RE = re.compile(r"^(@{2,}) -")
+# What compressed or compiled data is full of and text is not.
+NON_TEXT = [chr(c) for c in range(32) if chr(c) not in "\t\n\r\f\x1b"] + ["\ufffd"]
+
+
+def is_text(content: str) -> bool:
+    """False for compressed or compiled data: over a tenth of it is not text characters."""
+    return sum(map(content.count, NON_TEXT)) * 10 <= len(content)
+
+
 def added_lines(diff: str) -> str:
-    """The added lines of a unified diff, without the leading plus, one per line."""
-    out = []
-    for line in diff.splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            out.append(line[1:])
+    """The added lines of a unified diff, without the leading plus, one per line. In the
+    combined diff of a merge, the lines no parent has.
+
+    Lines are told apart by where they stand, not by how they look: an added line may start with
+    ``++``. Only a newline ends a line. The diff is made with ``--text``, so a file marked binary
+    in ``.gitattributes`` counts; NUL characters are dropped, which also reads UTF-16; and a file
+    whose content is not text is left out."""
+    out: list[str] = []
+    section: list[str] = []
+    columns = 0  # of the hunk being read; 0 outside one
+
+    def close() -> None:
+        if section and is_text("\n".join(section)):
+            out.extend(section)
+        section.clear()
+
+    for line in diff.split("\n"):
+        if line.startswith("diff "):  # a content line starts with a space, a sign or a backslash
+            close()
+            columns = 0
+            continue
+        hunk = HUNK_RE.match(line)
+        if hunk:
+            columns = len(hunk.group(1)) - 1
+        elif columns and line[:columns] == "+" * columns:
+            section.append(line[columns:].replace("\0", ""))
+    close()
     return "\n".join(out)
+
+
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+
+
+def printable(value: str) -> str:
+    """Text from a branch, a file name or a pull request, safe on one line of a terminal or a CI
+    log: control characters are shown escaped, so they neither move the cursor nor start a line,
+    and a workflow command marker no longer reads as one."""
+    shown = _CONTROL_RE.sub(lambda m: ascii(m.group())[1:-1], value)
+    shown = shown.replace("##[", "## [")
+    return " " + shown if shown.lstrip().startswith("::") else shown
 
 
 # Mechanical subset of the plain-voice rules. Each entry: (rule id, name, level, pattern).
