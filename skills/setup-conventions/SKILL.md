@@ -14,10 +14,10 @@ compatibility: Any git repository; GitHub gets the workflow and the ruleset, Git
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.2.0
+  version: 2.3.0
   tags: setup, conventions, agents-md, tracker, configuration
   derived_from: setup-matt-pocock-skills (mattpocock/skills, MIT) for the explore-confirm-write shape and the tracker templates; the configuration, workflow and ruleset steps are the author's own
-  rules: SETUP-1 SETUP-2 SETUP-3 ASK-1 ASK-2 ASK-3 AGENT-1 DECIDE-5 EVID-8 GUARD-2
+  rules: SETUP-1 SETUP-2 SETUP-3 ASK-1 ASK-2 ASK-3 AGENT-1 DECIDE-5 EVID-8 GUARD-2 REVIEW-14 REVIEW-15
 ---
 
 # Set up conventions
@@ -53,6 +53,9 @@ Lead each section with the recommended answer so the decider can accept it in a 
 - **Decision records**: `docs/adr/` in the repository, or a private path the repository's
   `docs/agents/conventions.md` names.
 - **Mechanisms**: the reusable workflow as a required check, and the ruleset import.
+- **Release-age window**: seven days, in the package manager the repository uses (`min-release-age`
+  in npm, `minimumReleaseAge` in pnpm and Bun, `exclude-newer` in uv) and as `cooldown` in
+  `.github/dependabot.yml`, whose security updates are exempt (REVIEW-15).
 - **Session**: run the writes in a session started with `AGENTIC_SDLC_MODE=confirm`. In agent
   mode the guard refuses an agent's write to `.agentic-sdlc.json` (GUARD-2), so step 4 would
   stop there.
@@ -72,9 +75,13 @@ In this order, each shown before it is written and each path checked first (DECI
    mode. `agentic-sdlc validate` passes on it.
 5. If the tracker is local markdown: `.scratch/` in `.gitignore`.
 6. On GitHub: a workflow file that calls `anivar/agentic-sdlc/.github/workflows/conventions.yml`
-   at a pinned tag, and the import command for `rulesets/main-protected.json` with the required
+   at a pinned tag or commit sha, and the import command for `rulesets/main-protected.json` with the required
    check names adjusted to this repository's gate. On GitLab: the job from `assets/gitlab-ci.yml`
    in `.gitlab-ci.yml`. Elsewhere: the native git hooks (`agentic-sdlc hooks install`).
+   Every install line the setup writes down names a tag or a sha: `uvx --from
+   git+https://github.com/anivar/agentic-sdlc@<tag>`, `npx skills add <owner>/<repo>#<tag>`. The
+   skills CLI reads `#`; before 1.12 it ignored an `@<sha>` and installed the newest commit
+   (REVIEW-14).
 
 All of it lands as one reviewed pull request (SETUP-3). The ruleset import is run by the
 decider after the merge, since it changes the forge's settings.
@@ -83,7 +90,7 @@ decider after the merge, since it changes the forge's settings.
 
 Say which skills now read from these files, and that re-running the setup is only needed to
 switch trackers or change the mode. Editing `docs/agents/*.md` and `.agentic-sdlc.json` by hand
-is the normal path afterwards. An edit to `.agentic-sdlc.json`, a git hook, `.claude/settings.json`
+is the normal path afterwards. An edit to `.agentic-sdlc.json`, a git hook, `.claude/settings.json`, `.mcp.json`
 or `.pre-commit-config.yaml` changes what the guard does, so it is described and agreed before it
 is written (GUARD-2).
 
