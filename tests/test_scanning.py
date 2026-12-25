@@ -266,7 +266,10 @@ def test_content_a_partial_clone_does_not_hold_is_not_an_error(repo: Path):
     assert len(guard.staged_secret_findings(repo, NO_SCANNER)) == 1
 
 
-def test_a_partial_clone_can_squash(tmp_path: Path):
+def test_a_partial_clone_can_squash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.invalid")
     source, clone = tmp_path / "s", tmp_path / "c"
     source.mkdir()
     git(source, "init", "-q", "-b", "main")
