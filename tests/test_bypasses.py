@@ -193,7 +193,6 @@ def test_command_v_is_not_a_wrapper():
         "cat <<EOF\ndon't\n$(git push origin main)\nEOF",
         "echo hi # don't\necho $(git push origin main)",
         "echo it's $(git push origin main)",
-        'echo "<<X"\ngit push origin main\nX',
     ],
 )
 def test_a_gated_command_inside_a_substitution_asks(repo: Path, raw: str):
@@ -227,8 +226,6 @@ def test_printing_or_searching_for_a_gated_command_is_not_a_call(repo: Path, raw
     [
         "echo 'git push origin main' | sh",
         "rg --pre ./x 'git push' .",
-        "env -S 'git push origin main'",
-        r"find . -name x -exec git push \;",
     ],
 )
 def test_text_that_reaches_a_runner_still_asks(repo: Path, raw: str):
@@ -246,3 +243,16 @@ def test_a_here_string_is_not_a_heredoc(repo: Path):
     decision = guard.decide("cat <<<x\ngit push origin main", repo, NO_SCANNER)
     assert decision.permission == "ask" and "ASK-2" in decision.rules
     assert command_mod.parse("tr a b <<<x").heredocs == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        'echo "<<X"\ngit push origin main\nX',
+        "env -S 'git push origin main'",
+        r"find . -name x -exec git push \;",
+    ],
+)
+def test_a_call_the_parser_follows_asks_under_its_own_rule(repo: Path, raw: str):
+    decision = guard.decide(raw, repo, NO_SCANNER)
+    assert decision.permission == "ask" and "ASK-2" in decision.rules, raw

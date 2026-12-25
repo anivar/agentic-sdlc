@@ -27,6 +27,7 @@ RULE_IDS = (
     "STAGE-1",
     "PUSH-1",
     "PUSH-2",
+    "PUSH-3",
     "SECRET-1",
     "SECRET-2",
     "SECRET-3",
@@ -69,13 +70,10 @@ GATED_HINT_RE = re.compile(
     # Interpreter evasion: an inline script whose text runs git, with the verb spelled out or
     # split into separate arguments ("git", "push"). Scoped to a -c/-e flag so an interpreter
     # call that never names git stays out.
-    r"|\b(?:python3?|node|ruby|perl)\b(?:\s+-[^\s]*[ce][^\s]*)+\s+[^\n]*\bgit\b[\s'\",]+(?:push|commit|add)\b",
+    r"|\b(?:python3?|node|ruby|perl)\b(?:\s+-[^\sce]*)*\s+-[^\sce]*[ce]\S*\s+[^\n]*\bgit\b[\s'\",]+(?:push|commit|add)\b",
     re.IGNORECASE,
 )
 
-
-# A path a Codex patch adds, updates, deletes or moves to.
-PATCH_PATH_RE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.M)
 
 # Programs an untraced command may be made of and still pass TRACE-2: they only read or print.
 # Anything else the parser cannot trace is unknown, and unknown means suspicious.
@@ -346,11 +344,22 @@ def decide(
                 "STAGE-1",
                 "git commit -a stages every tracked change; stage by path instead",
             )
-        if (facts.is_commit or facts.is_push) and facts.no_verify:
+        if facts.no_verify:
             add("deny", "GUARD-1", "--no-verify skips the repository's hooks")
         if facts.hooks_path_override:
             add(
-                "deny", "GUARD-1", "a -c override of hooks, includes or aliases on the command line"
+                "deny",
+                "GUARD-1",
+                "an override of hooks, includes, aliases or forced pushes in git's configuration",
+            )
+        if facts.bypasses_guard:
+            add("deny", "GUARD-1", facts.bypasses_guard)
+        loaders = sorted(facts.sets_variables & command_mod.PYTHON_LOAD_ENV)
+        if loaders and (facts.is_commit or facts.is_push):
+            add(
+                "deny",
+                "GUARD-1",
+                f"{', '.join(loaders)} decides which Python code the git hooks load",
             )
         moved = sorted(n for n in facts.sets_variables if command_mod.sets_git_config(n))
         if moved:
@@ -370,8 +379,10 @@ def decide(
         if facts.starts_run:
             add("allow", "RUN-4", "agentic-sdlc run starts an unattended run")
         if facts.is_push and not facts.dry_run:
-            protected = set(cfg.protected_branches)
-            hit = [t for t in facts.targets if t in protected or t == "*"]
+            protected = cfg.protected_branches
+            hit = [
+                t for t in facts.targets if any(command_mod.names_branch(t, b) for b in protected)
+            ]
             if facts.force and hit:
                 names = ", ".join(sorted(hit))
                 add(
@@ -379,7 +390,16 @@ def decide(
                     "PUSH-1",
                     f"force push to {names}; a protected branch moves by merged pull request",
                 )
-            deleted = [d for d in facts.deletes if d in protected]
+            if facts.unread_target:
+                what = "force push" if facts.force else "delete"
+                add(
+                    "deny",
+                    "PUSH-1",
+                    f"a {what} whose branch cannot be read from the command; name the branch",
+                )
+            deleted = [
+                d for d in facts.deletes if any(command_mod.names_branch(d, b) for b in protected)
+            ]
             if deleted:
                 add("deny", "PUSH-1", f"deleting {', '.join(deleted)}")
             if facts.force_tags:
@@ -387,6 +407,17 @@ def decide(
                     "ask",
                     "PUSH-2",
                     "every workflow triggered on tag pushes runs again at the moved tag, and release assets may be rebuilt",
+                )
+
+    for facts in parsed.commands:
+        if facts.remote_urls and not facts.dry_run:
+            host = new_host(facts, cwd)
+            if host:
+                add(
+                    "ask",
+                    "PUSH-3",
+                    f"{host} is not a host any remote of this repository uses, so the code would "
+                    "leave for a place nobody named before",
                 )
 
     scan = scan_shell(command)
@@ -425,6 +456,8 @@ def decide(
                 "counts as an edit",
             )
         why, statements = command_mod.database_write(facts.tokens, cfg.production_clients)
+        if facts.disables_guard:
+            add("ask", "GUARD-2", facts.disables_guard)
         where = production_target(source, facts.program, statements, cfg) if why else ""
         if where:
             add("ask", "PROD-1", f"{facts.program} reaches production ({where}) and {why}")
@@ -515,6 +548,8 @@ def decide(
                 if facts.targets
                 else ("tags" if facts.tags_pushed else "remote")
             )
+            if facts.destination:
+                where += f" on {shown_url(facts.destination)}"
             add("ask", "ASK-2", f"push to {where} needs your go-ahead")
         if facts.post and cfg.confirm_post:
             add("ask", "ASK-3", f"{facts.post_reason} publishes or changes something on the forge")
@@ -559,6 +594,21 @@ def production_target(
     return ""
 
 
+def new_host(facts: command_mod.Facts, cwd: Path | None) -> str:
+    """The host a command pushes to or points a remote at, when no remote of the repository uses
+    it (PUSH-3). A repository with no remote yet has no host to compare with, and passes."""
+    hosts = [h for h in map(command_mod.url_host, facts.remote_urls) if h]
+    known = command_mod.remote_hosts(facts.workdir or cwd) if hosts else None
+    if known is None:
+        return ""
+    return next((shown_url(h) for h in hosts if not command_mod.known_host(h, known)), "")
+
+
+def shown_url(url: str) -> str:
+    """A remote as a reason may show it: without the credentials a URL can carry."""
+    return re.sub(r"//[^/@]*@", "//", url)[:120]
+
+
 def agent_branch_push(facts: command_mod.Facts, cfg: config_mod.Config) -> bool:
     """True when an unattended run may push this without a go-ahead (RUN-1): every target is a
     named branch that matches unattended.push_branches and is not protected, with no force, no
@@ -579,8 +629,8 @@ def agent_branch_push(facts: command_mod.Facts, cfg: config_mod.Config) -> bool:
 # Asks a person answers in agent mode too. An edit to the guard's own configuration can switch
 # every refusal off (empty the protected branches, drop the secret scan or the hook), a read of
 # a secret-named file or a print of the environment puts a secret into the transcript, and a
-# write to production is what PROD-1 exists to stop.
-KEPT_ASKS = frozenset({"GUARD-2", "SECRET-2", "SECRET-3", "PROD-1"})
+# write to production is what PROD-1 exists to stop. A push to a new host cannot be taken back.
+KEPT_ASKS = frozenset({"GUARD-2", "SECRET-2", "SECRET-3", "PROD-1", "PUSH-3"})
 
 
 def apply_mode(
@@ -633,7 +683,7 @@ def decide_file(
 
 def patch_paths(patch: str) -> list[str]:
     """The files a Codex patch adds, updates, deletes or moves to, in patch order."""
-    return list(dict.fromkeys(PATCH_PATH_RE.findall(patch)))
+    return command_mod.patch_paths(patch)
 
 
 def decide_patch(
@@ -653,14 +703,14 @@ def decide_files(
     reads = tool in ("Read", "Grep")
     writes = tool in ("Edit", "Write", "MultiEdit", "NotebookEdit")
     for path in paths:
-        if reads and command_mod.is_secret_file(path):
+        if reads and command_mod.is_secret_file(path, cwd):
             decision.add(
                 "ask",
                 "SECRET-3",
                 f"{titles.get('SECRET-3', 'SECRET-3')}: {path} holds credentials by name",
                 fixes.get("SECRET-3", ""),
             )
-        if writes and command_mod.is_guard_config(path):
+        if writes and command_mod.is_guard_config(path, cwd):
             decision.add(
                 "ask",
                 "GUARD-2",
