@@ -547,8 +547,16 @@ GH_WRITE: dict[str, set[str]] = {
     "discussion": {"create", "comment", "edit"},
     "skill": {"publish"},
     "agent-task": {"create"},
+    # A noun under a noun; the empty ones only read.
+    "issue artifact": {"create", "edit", "delete"},
+    "repo deploy-key": {"add", "delete"},
+    "repo autolink": {"create", "delete"},
+    "repo gitignore": set(),
+    "repo license": set(),
+    "codespace ports": {"visibility"},
+    "event subscription": {"create", "delete"},
 }
-# Verbs verified read-only against `gh <noun> --help` (gh 2.102.0), and nouns whose every
+# Verbs verified read-only against `gh <noun> --help` (gh 2.108.0), and nouns whose every
 # verb is read-only. scripts/check_verb_tables.py watches the CLIs for verbs neither table
 # knows.
 GH_READ = {
@@ -567,8 +575,36 @@ GH_READ = {
     "logs",
     "field-list",
     "item-list",
+    "checkout",
+    "read-file",
+    "read-dir",
+    "verify-asset",
+    "preview",
 }
 GH_READ_NOUNS = {"browse", "search", "status", "org", "ruleset", "licenses", "completion"}
+# Other nouns the CLI has. A noun in no table is an extension, an alias or a new command, which
+# can run anything, so it asks to be reviewed even with no verb.
+GH_NOUNS = {"alias", "attestation", "auth", "config", "event", "extension", "help", "version"}
+GH_NOUN_ALIASES = {
+    "agent": "agent-task",
+    "agents": "agent-task",
+    "agent-tasks": "agent-task",
+    "at": "attestation",
+    "cs": "codespace",
+    "ext": "extension",
+    "extensions": "extension",
+    "rs": "ruleset",
+    "skills": "skill",
+}
+# By verb, or by "noun verb" where the alias holds for one noun only.
+GH_VERB_ALIASES = {
+    "new": "create",
+    "ls": "list",
+    "pr co": "checkout",
+    "secret remove": "delete",
+    "variable remove": "delete",
+    "skill show": "preview",
+}
 GLAB_WRITE: dict[str, set[str]] = {
     "mr": {
         "create",
@@ -599,7 +635,6 @@ GLAB_WRITE: dict[str, set[str]] = {
         "unsubscribe",
         "link",
         "unlink",
-        "board",
     },
     "release": {"create", "upload", "delete", "delete-asset"},
     "repo": {
@@ -612,7 +647,6 @@ GLAB_WRITE: dict[str, set[str]] = {
         "mirror",
         "update",
         "publish",
-        "members",
     },
     "label": {"create", "delete", "edit"},
     "ci": {"run", "retry", "cancel", "delete", "trigger", "run-trig"},
@@ -622,17 +656,37 @@ GLAB_WRITE: dict[str, set[str]] = {
     "ssh-key": {"add", "delete"},
     "deploy-key": {"add", "delete"},
     "gpg-key": {"add", "delete"},
+    "deploy-token": {"create", "delete"},
     "incident": {"close", "note", "reopen", "subscribe", "unsubscribe"},
     "milestone": {"create", "delete", "edit"},
     "packages": {"delete", "upload"},
-    "runner": {"assign", "delete", "unassign", "update"},
+    "runner": {"assign", "create", "delete", "unassign", "update"},
     "runner-controller": {"create", "delete", "update"},
     "securefile": {"create", "remove", "update"},
+    "service-account": {"create", "delete", "update"},
     "stack": {"create", "delete", "sync"},
+    "todo": {"done"},
     "token": {"create", "revoke", "rotate"},
     "work-items": {"create", "delete", "update"},
+    "ci cancel": {"job", "pipeline"},
+    "ci config": set(),
+    "cluster agent": {"bootstrap"},
+    "cluster agent token": {"revoke"},
+    "container-registry repository": {"delete"},
+    "container-registry tag": {"delete"},
+    "issue board": {"create"},
+    "issue note": {"update"},
+    "mr note": {"create", "delete", "reopen", "resolve", "update"},
+    "mr note draft": {"create", "delete", "publish", "update"},
+    "opentofu state": {"delete", "lock", "unlock"},
+    "repo members": {"add", "remove"},
+    "repo publish": {"catalog"},
+    "runner-controller scope": {"create", "delete"},
+    "runner-controller token": {"create", "revoke", "rotate"},
+    "security config": {"disable", "enable"},
+    "service-account token": {"create", "revoke", "rotate"},
 }
-# Same grounding as the gh side (glab 1.122.0).
+# Same grounding as the gh side (glab 1.141.0).
 GLAB_READ = {
     "view",
     "list",
@@ -650,8 +704,67 @@ GLAB_READ = {
     "lint",
     "export",
     "jobs",
+    "checkout",
+    "clone",
+    "compile",
+    "managers",
+    "verify",
 }
-GLAB_READ_NOUNS = {"search", "iteration", "user"}
+GLAB_READ_NOUNS = {"search", "iteration", "user", "timelog"}
+GLAB_NOUNS = {
+    "alias",
+    "analytics",
+    "artifact-central",
+    "attestation",
+    "auth",
+    "changelog",
+    "check-update",
+    "cluster",
+    "completion",
+    "config",
+    "container-registry",
+    "dependency-firewall",
+    "help",
+    "job",
+    "opentofu",
+    "security",
+    "skills",
+    "version",
+    "whatsnew",
+}
+GLAB_NOUN_ALIASES = {
+    "cr": "container-registry",
+    "df": "dependency-firewall",
+    "merge-request": "mr",
+    "pipe": "ci",
+    "pipeline": "ci",
+    "project": "repo",
+    "sched": "schedule",
+    "stacks": "stack",
+    "terraform": "opentofu",
+    "tf": "opentofu",
+    "var": "variable",
+}
+GLAB_VERB_ALIASES = {
+    "new": "create",
+    "ls": "list",
+    "del": "delete",
+    "show": "view",
+    "open": "reopen",
+    "comment": "note",
+    "dl": "download",
+    "ul": "upload",
+    "ci create": "run",
+    "mr accept": "merge",
+    "mr unapprove": "revoke",
+    "securefile delete": "remove",
+    "securefile overwrite": "update",
+    "securefile rm": "remove",
+    "securefile upload": "create",
+    "token rm": "revoke",
+    "variable new": "set",
+    "variable remove": "delete",
+}
 GH_TEXT_OPTIONS = {"--body", "-b", "--title", "-t", "--notes", "-n", "--comment", "-c", "--subject"}
 GH_TEXT_FILE_OPTIONS = {"--body-file", "-F", "--notes-file", "--input"}
 GLAB_TEXT_OPTIONS = {
@@ -666,7 +779,24 @@ GLAB_TEXT_OPTIONS = {
     "-n",
 }
 GLAB_TEXT_FILE_OPTIONS = {"--description-file", "--notes-file", "--input"}
-API_FIELD_OPTIONS = {"-f", "--raw-field", "-F", "--field"}
+API_FIELD_OPTIONS = {"-f", "--raw-field", "-F", "--field", "--form"}
+API_VALUE_OPTIONS = API_FIELD_OPTIONS | {
+    "-X",
+    "--method",
+    "--input",
+    "-H",
+    "--header",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+    "-p",
+    "--preview",
+    "--cache",
+    "--hostname",
+    "--output",
+    "--placeholder",
+}
 
 
 @dataclass
@@ -2695,36 +2825,52 @@ def current_branch(cwd: Path | None) -> str | None:
     return (out.strip() or None) if code == 0 else None
 
 
-def _collect_text_options(
-    facts: Facts, args: list[str], text_options: set[str], file_options: set[str], api: bool = False
-) -> None:
+def _options(args: list[str], value_options: set[str]) -> Iterable[tuple[str, str]]:
+    """Each option as (name, value) and each operand as ("", word), the way gh and glab read
+    them: ``--body x``, ``--body=x``, ``-b x``, ``-bx``, ``-b=x`` and ``-ibx`` with a leading
+    switch. An option outside ``value_options`` is a switch with an empty value."""
     index = 0
     while index < len(args):
         token = args[index]
         index += 1
-        name, _, inline = token.partition("=")
-        has_inline = "=" in token and token.startswith("--")
-        if api and name in API_FIELD_OPTIONS:
-            value = args[index] if index < len(args) else ""
-            index += 1
+        if token == "--":
+            for word in args[index:]:
+                yield "", word
+            return
+        if token.startswith("--"):
+            name, eq, value = token.partition("=")
+            if not eq and name in value_options and index < len(args):
+                value = args[index]
+                index += 1
+            yield name, value
+            continue
+        letters = _short_flags(token)
+        if not letters:
+            yield "", token
+            continue
+        for at, letter in enumerate(letters):
+            name = "-" + letter
+            if name not in value_options:
+                yield name, ""
+                continue
+            value = letters[at + 1 :]
             if value:
-                facts.texts.append(value.split("=", 1)[1] if "=" in value else value)
-        elif api and name == "--input":
-            value = inline if has_inline else (args[index] if index < len(args) else "")
-            if not has_inline:
+                value = value[1:] if value.startswith("=") else value
+            elif index < len(args):
+                value = args[index]
                 index += 1
+            yield name, value
+            break
+
+
+def _collect_text_options(
+    facts: Facts, args: list[str], text_options: set[str], file_options: set[str]
+) -> None:
+    for name, value in _options(args, text_options | file_options):
+        if name in file_options:
             _text_file(facts, value)
-        elif not api and name in text_options:
-            value = inline if has_inline else (args[index] if index < len(args) else "")
-            if not has_inline:
-                index += 1
-            if value:
-                facts.texts.append(value)
-        elif not api and name in file_options:
-            value = inline if has_inline else (args[index] if index < len(args) else "")
-            if not has_inline:
-                index += 1
-            _text_file(facts, value)
+        elif name in text_options and value:
+            facts.texts.append(value)
 
 
 # Options of gh pr and glab mr that take a value, so the value is not read as the request.
@@ -2763,113 +2909,312 @@ PR_VALUE_OPTIONS = {
     "--squash-message",
 }
 GH_PR_ACTS = {"merge": "merge", "review": "review", "create": "open"}
-GLAB_MR_ACTS = {"merge": "merge", "approve": "review", "note": "review", "create": "open"}
+GLAB_MR_ACTS = {
+    "merge": "merge",
+    "approve": "review",
+    "note": "review",
+    "note create": "review",
+    "note draft publish": "review",
+    "create": "open",
+}
+# Short flags that are switches for one verb and take a value for another.
+PR_SWITCHES = {
+    "gh merge": {"-d", "-m", "-r", "-s"},
+    "gh review": {"-a", "-r"},
+    "glab merge": {"-d", "-r", "-s"},
+}
 
 
-def _pr_facts(facts: Facts, acts: dict[str, str], verb: str, rest: list[str]) -> None:
-    act = acts.get(verb)
-    if not act:
-        return
+def _pr_facts(facts: Facts, act: str, cli: str, verb: str, rest: list[str]) -> None:
     facts.pr_act = act
-    index = 0
-    while index < len(rest):
-        token = rest[index]
-        index += 1
-        name, eq, value = token.partition("=")
-        if name in ("--head", "-H", "--source-branch", "-s"):
-            if not eq:
-                value = rest[index] if index < len(rest) else ""
-                index += 1
+    heads = ("--head", "-H") if cli == "gh" else ("--source-branch", "-s")
+    for name, value in _options(rest, PR_VALUE_OPTIONS - PR_SWITCHES.get(f"{cli} {verb}", set())):
+        if name in heads:
             facts.pr_head = value.split(":")[-1]
-        elif token.startswith("-"):
-            if name in PR_VALUE_OPTIONS and not eq:
-                index += 1
-        elif not facts.pr_target and act != "open":
-            facts.pr_target = token
+        elif not name and not facts.pr_target and act != "open":
+            facts.pr_target = value
+
+
+@dataclass
+class ForgeCli:
+    """What the hook knows about one forge CLI."""
+
+    name: str
+    write: dict[str, set[str]]
+    read: set[str]
+    read_nouns: set[str]
+    nouns: set[str]
+    noun_aliases: dict[str, str]
+    verb_aliases: dict[str, str]
+    text_options: set[str]
+    text_file_options: set[str]
+    pr_noun: str
+    pr_acts: dict[str, str]
+
+
+GH = ForgeCli(
+    "gh",
+    GH_WRITE,
+    GH_READ,
+    GH_READ_NOUNS,
+    GH_NOUNS,
+    GH_NOUN_ALIASES,
+    GH_VERB_ALIASES,
+    GH_TEXT_OPTIONS,
+    GH_TEXT_FILE_OPTIONS,
+    "pr",
+    GH_PR_ACTS,
+)
+GLAB = ForgeCli(
+    "glab",
+    GLAB_WRITE,
+    GLAB_READ,
+    GLAB_READ_NOUNS,
+    GLAB_NOUNS,
+    GLAB_NOUN_ALIASES,
+    GLAB_VERB_ALIASES,
+    GLAB_TEXT_OPTIONS,
+    GLAB_TEXT_FILE_OPTIONS,
+    "mr",
+    GLAB_MR_ACTS,
+)
+
+
+def _next_word(args: list[str]) -> tuple[str, list[str]]:
+    """The next subcommand word and the arguments without it. Both CLIs look past the options
+    before a subcommand, and take the word after an option written without ``=`` as its value
+    (``gh pr -R o/r merge 1`` runs ``merge``)."""
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            break
+        if not token.startswith("-") or token == "-":
+            return token, args[:index] + args[index + 1 :]
+        switch = token in ("--help", "-h", "--version") or "=" in token
+        index += 1 if switch or (not token.startswith("--") and len(token) > 2) else 2
+    return "", args
+
+
+def forge_words(cli: ForgeCli, args: list[str]) -> tuple[list[str], list[str]]:
+    """The noun and the verbs of a gh or glab call with aliases resolved, and the rest of its
+    arguments. A verb that is itself a noun (``repo deploy-key add``) is followed down."""
+    noun, rest = _next_word(args)
+    if not noun:
+        return [], rest
+    if cli.name == "gh" and noun == "co":
+        return ["pr", "checkout"], rest
+    words = [cli.noun_aliases.get(noun, noun)]
+    if words == ["api"]:
+        return words, rest
+    while len(words) == 1 or " ".join(words) in cli.write:
+        word, after = _next_word(rest)
+        if not word:
+            break
+        path = " ".join(words)
+        word = cli.verb_aliases.get(f"{path} {word}", cli.verb_aliases.get(word, word))
+        known = word in cli.write.get(path, ()) or f"{path} {word}" in cli.write
+        if len(words) > 1 and not known and word not in cli.read and _writes(cli, words):
+            break  # the operand of a verb that also has verbs of its own: glab mr note 12
+        words.append(word)
+        rest = after
+    return words, rest
+
+
+def _writes(cli: ForgeCli, words: list[str]) -> bool:
+    return len(words) > 1 and words[-1] in cli.write.get(" ".join(words[:-1]), ())
+
+
+# A REST path that opens, reviews or merges a pull or merge request.
+API_REQUEST_RE = re.compile(r"/(?:pulls|merge_requests)(?:/(\d+)(?:/(merge|reviews|approve))?)?/?$")
+
+
+def _classify_api(facts: Facts, cli: str, args: list[str]) -> None:
+    method, endpoint = "", ""
+    texts: list[str] = []
+    files: list[str] = []
+    fields = False
+    for name, value in _options(args, API_VALUE_OPTIONS):
+        if name in ("-X", "--method"):
+            method = value.upper()
+        elif name == "--input":
+            fields = True
+            files.append(value)
+        elif name in API_FIELD_OPTIONS:
+            fields = True
+            body = value.split("=", 1)[1] if "=" in value else value
+            if body.startswith("@") and name not in ("-f", "--raw-field"):
+                files.append(body[1:].partition(";")[0])
+            else:
+                texts.append(body)
+        elif not name and not endpoint:
+            endpoint = value
+    method = method or ("POST" if fields else "GET")
+    if method in ("GET", "HEAD"):
+        return
+    facts.post = True
+    facts.post_reason = f"{cli} api {method}"
+    facts.texts += [t for t in texts if t]
+    for name in files:
+        _text_file(facts, name)
+    if endpoint == "graphql":
+        if any(GRAPHQL_MERGE_RE.search(t) for t in texts):
+            facts.pr_act, facts.pr_target = "merge", "(not named)"
+        return
+    match = API_REQUEST_RE.search(endpoint.partition("?")[0])
+    if match:
+        number, act = match.group(1), match.group(2)
+        if number and act:
+            facts.pr_act = "merge" if act == "merge" else "review"
+            facts.pr_target = number
+        elif not number and method == "POST":
+            facts.pr_act = "open"
+            for text in args:
+                key, eq, value = text.partition("=")
+                if eq and key.lstrip("-fF") in ("head", "source_branch"):
+                    facts.pr_head = value.split(":")[-1]
+
+
+GRAPHQL_MERGE_RE = re.compile(r"mergePullRequest|enablePullRequestAutoMerge|mergeRequestAccept")
 
 
 def _classify_gh(facts: Facts, args: list[str]) -> None:
-    facts.kind = "gh"
-    if not args:
-        return
-    group = args[0]
-    if group == "api":
-        method = "GET"
-        has_fields = False
-        index = 1
-        while index < len(args):
-            token = args[index]
-            index += 1
-            if token in ("-X", "--method") and index < len(args):
-                method = args[index].upper()
-                index += 1
-            elif token.startswith("--method="):
-                method = token.split("=", 1)[1].upper()
-            elif token in API_FIELD_OPTIONS or token == "--input":
-                has_fields = True
-        if method != "GET" or has_fields:
-            facts.post = True
-            facts.post_reason = f"gh api {method if method != 'GET' else 'POST'}"
-            _collect_text_options(facts, args[1:], set(), set(), api=True)
-        return
-    verb = args[1] if len(args) > 1 else ""
-    if group == "pr":
-        _pr_facts(facts, GH_PR_ACTS, verb, args[2:])
-    if verb in GH_WRITE.get(group, set()):
-        facts.post = True
-        facts.post_reason = f"gh {group} {verb}"
-        _collect_text_options(facts, args[2:], GH_TEXT_OPTIONS, GH_TEXT_FILE_OPTIONS)
-    elif (
-        verb
-        and not group.startswith("-")
-        and not verb.startswith("-")
-        and group not in GH_READ_NOUNS
-        and verb not in GH_READ
-    ):
-        facts.unrecognized_verb = True
-        facts.post_reason = f"gh {group} {verb}"
+    _classify_forge(facts, GH, args)
 
 
 def _classify_glab(facts: Facts, args: list[str]) -> None:
-    facts.kind = "glab"
-    if not args:
+    _classify_forge(facts, GLAB, args)
+
+
+def _classify_forge(facts: Facts, cli: ForgeCli, args: list[str]) -> None:
+    facts.kind = cli.name
+    words, rest = forge_words(cli, args)
+    if not words or words[0] == "help":
         return
-    group = args[0]
-    if group == "api":
-        method = "GET"
-        index = 1
-        has_fields = False
-        while index < len(args):
-            token = args[index]
-            index += 1
-            if token in ("-X", "--method") and index < len(args):
-                method = args[index].upper()
-                index += 1
-            elif token.startswith("--method="):
-                method = token.split("=", 1)[1].upper()
-            elif token in ("-f", "--field", "-F", "--raw-field", "--input"):
-                has_fields = True
-        if method != "GET" or has_fields:
-            facts.post = True
-            facts.post_reason = f"glab api {method if method != 'GET' else 'POST'}"
-            _collect_text_options(facts, args[1:], set(), set(), api=True)
+    if words[0] == "api":
+        _classify_api(facts, cli.name, rest)
         return
-    verb = args[1] if len(args) > 1 else ""
-    if group == "mr":
-        _pr_facts(facts, GLAB_MR_ACTS, verb, args[2:])
-    if verb in GLAB_WRITE.get(group, set()):
+    named = " ".join(words)
+    if words[0] == cli.pr_noun:
+        act = cli.pr_acts.get(" ".join(words[1:]))
+        if act:
+            _pr_facts(facts, act, cli.name, words[1], rest)
+    if _writes(cli, words):
         facts.post = True
-        facts.post_reason = f"glab {group} {verb}"
-        _collect_text_options(facts, args[2:], GLAB_TEXT_OPTIONS, GLAB_TEXT_FILE_OPTIONS)
-    elif (
-        verb
-        and not group.startswith("-")
-        and not verb.startswith("-")
-        and group not in GLAB_READ_NOUNS
-        and verb not in GLAB_READ
-    ):
-        facts.unrecognized_verb = True
-        facts.post_reason = f"glab {group} {verb}"
+        facts.post_reason = f"{cli.name} {named}"
+        _collect_text_options(facts, rest, cli.text_options, cli.text_file_options)
+    elif words[0] in cli.read_nouns or "--help" in rest or credential_command([cli.name, *args]):
+        return
+    elif len(words) == 1:
+        known = words[0] in cli.nouns or any(k.split()[0] == words[0] for k in cli.write)
+        facts.unrecognized_verb = not known
+    else:
+        facts.unrecognized_verb = words[-1] not in cli.read
+    if facts.unrecognized_verb:
+        facts.post_reason = f"{cli.name} {named}"
+
+
+# Subcommands that write a credential to their output (SECRET-2). A status or a config read
+# counts only with the flag or the key that shows the token.
+CREDENTIAL_VERBS = {
+    "gh auth token",
+    "gh auth git-credential",
+    "glab auth git-credential",
+    "glab artifact-central get-token",
+    "glab cluster agent get-token",
+    "glab deploy-token create",
+    "glab runner-controller token create",
+    "glab runner-controller token rotate",
+    "glab service-account token create",
+    "glab service-account token rotate",
+    "glab token create",
+    "glab token rotate",
+    "glab variable export",
+}
+CREDENTIAL_CALLS = {
+    "git": ("credential fill",),
+    "gcloud": ("print-access-token", "print-identity-token"),
+    "az": ("account get-access-token",),
+    "aws": ("configure export-credentials",),
+    "kubectl": ("config view",),
+}
+
+
+def credential_command(rest: list[str]) -> str:
+    """Why a CLI call writes a credential to its output (SECRET-2), or an empty string."""
+    if not rest or "--help" in rest or "-h" in rest:
+        return ""
+    program, args = _basename(rest[0]), rest[1:]
+    if program in ("gh", "glab"):
+        words, after = forge_words(GH if program == "gh" else GLAB, args)
+        named = " ".join([program, *words])
+        if named.endswith(" auth status"):
+            shown = any(name in ("-t", "--show-token") for name, _ in _options(after, set()))
+        elif named in ("glab config get", "glab variable get"):
+            operands = [v for n, v in _options(after, {"-R", "--repo", "--host"}) if not n]
+            shown = any(secret_variable(v) for v in operands)
+        else:
+            shown = named in CREDENTIAL_VERBS
+    else:
+        joined = " ".join(a for a in args if not a.startswith("-"))
+        named = next(
+            (c for c in CREDENTIAL_CALLS.get(program, ()) if f" {c} " in f" {joined} "), ""
+        )
+        shown = bool(named) and (program != "kubectl" or "--raw" in args)
+        named = f"{program} {named}"
+    return f"{named} prints a credential" if shown else ""
+
+
+# Programs that show what they read, so a credential piped into one still reaches the transcript.
+PIPE_PRINTERS = SECRET_PRINTERS | {"cat", "tee", "head", "tail", "less", "more", "base64", "xxd"}
+
+
+def credential_print(raw: str, depth: int = 0) -> str:
+    """Why a command line shows a credential a CLI prints (SECRET-2). A credential that goes
+    into a variable, a file, an argument or another program (``TOKEN=$(gh auth token)``,
+    ``gh auth token | docker login --password-stdin``) is used, not shown."""
+    if depth > MAX_SHELL_DEPTH or not CREDENTIAL_CLI_RE.search(raw):
+        return ""
+    text, _ = split_heredocs(raw)
+    tokens = tokenize(_mark_newlines(mask_substitutions(text)))
+    commands: list[tuple[list[str], str]] = [([], "")]
+    for token in tokens:
+        if token in OPERATORS:
+            commands[-1] = (commands[-1][0], token)
+            commands.append(([], ""))
+        else:
+            commands[-1][0].append(token)
+    for index, (words, operator) in enumerate(commands):
+        inner = shell_inner(words)
+        if inner is not None:
+            why = credential_print(inner, depth + 1)
+        else:
+            why = credential_command(_strip_wrappers(_strip_redirections(words)))
+        if not why or any(t in (">", ">>", ">|", "&>", "&>>") for t in words):
+            continue
+        if operator in ("|", "|&"):
+            reader = _strip_wrappers(_strip_redirections(commands[index + 1][0]))
+            if reader and _basename(reader[0]) not in PIPE_PRINTERS:
+                continue
+        return why
+    shown = any(
+        _basename((_strip_wrappers(words) or [""])[0]) in ("echo", "printf")
+        and any(SUBST_PLACEHOLDER in word for word in words)
+        and not any(t in (">", ">>", ">|") for t in words)
+        and operator not in ("|", "|&")
+        for words, operator in commands
+    )
+    if shown:
+        for body in SUBST_BODY_RE.findall(text):
+            why = credential_print(body[0] or body[1], depth + 1)
+            if why:
+                return why
+    return ""
+
+
+CREDENTIAL_CLI_RE = re.compile(r"\b(?:gh|glab|git|gcloud|az|aws|kubectl)\b")
+# A substitution with no substitution inside it.
+SUBST_BODY_RE = re.compile(r"\$\(([^()`]*)\)|`([^`]*)`")
 
 
 MAX_TEXT_FILE_BYTES = 1_000_000
@@ -2915,22 +3260,30 @@ def carried_text(parsed: Parsed, cwd: Path | None) -> str:
 
 
 # An MCP tool call reaches the hook as tool_name mcp__<server>__<tool> with its arguments as a
-# JSON object. A forge server is named for the forge; posting.mcp_servers adds more. The verb is
-# read from the tool's name, the way the gh and glab tables read a subcommand (ASK-3, ATTR-1).
+# JSON object. A forge tool is named for the forge in its server or its own name;
+# posting.mcp_servers adds more servers. The verb is read from the tool's name, the way the gh
+# and glab tables read a subcommand (ASK-3, ATTR-1).
 FORGE_MCP_SERVER_RE = re.compile(r"github|gitlab|gitea|forgejo|bitbucket|codeberg", re.IGNORECASE)
-MCP_VERBS = (
-    r"get|list|search|read|view|fetch|download|show|describe|find|query|whoami|check|diff|compare"
+_MCP_READS = (
+    "get list search read view fetch download show describe find query whoami check diff compare"
 )
-MCP_READ_RE = re.compile(rf"^(?:{MCP_VERBS})(?:_|$)|_(?:{MCP_VERBS})$", re.IGNORECASE)
-MCP_WRITE_VERBS = (
-    r"create|update|delete|merge|add|push|fork|close|reopen|submit|request|assign|unassign"
-    r"|remove|resolve|unresolve|enable|disable|set|edit|comment|post|publish|reply|approve"
-    r"|dismiss|lock|unlock|label|run|rerun|trigger|cancel|transfer|archive|star|unstar|mark"
-    r"|upload|write|rename|move|revert|sync|retry|invite"
+_MCP_WRITES = (
+    "create update delete merge add push fork close reopen submit request assign unassign remove"
+    " resolve unresolve enable disable set edit comment post publish reply approve unapprove"
+    " dismiss lock unlock label run rerun trigger cancel transfer archive star unstar mark upload"
+    " write rename move revert sync retry invite save accept apply link unlink attach start send"
+    " manage protect unprotect play stop dispatch hide unhide put patch change reset"
 )
-MCP_WRITE_RE = re.compile(rf"^(?:{MCP_WRITE_VERBS})(?:_|$)|_(?:{MCP_WRITE_VERBS})$", re.IGNORECASE)
+MCP_READ_VERBS = set(_MCP_READS.split())
+MCP_WRITE_VERBS = set(_MCP_WRITES.split())
+# Write verbs that are also nouns: "label_read" reads a label.
+MCP_NOUN_VERBS = {"label", "comment", "run", "request", "trigger", "star", "post", "link"}
+# A read verb first, one of these last: "check_run_create" writes.
+MCP_LAST_WRITES = {"create", "update", "delete", "merge", "remove", "write"}
+# Tools that take the operation's name and its arguments as arguments.
+MCP_DISPATCHERS = {"execute_read", "execute_write", "execute_destructive"}
 # Arguments that hold change text: a title, a body, a commit message, a comment. File content is
-# not change text and is left to SECRET-1 and the pull request check.
+# not change text: only its key shapes are scanned (SECRET-1).
 MCP_TEXT_KEYS = {
     "title",
     "body",
@@ -2939,24 +3292,33 @@ MCP_TEXT_KEYS = {
     "commit_title",
     "commitmessage",
     "committitle",
+    "squash_commit_message",
     "description",
     "notes",
     "comment",
     "text",
     "release_notes",
+    "summary",
+    "verdict",
 }
 MCP_PR_KEYS = (
     "pullNumber",
     "pull_number",
     "pullRequestNumber",
+    "pullRequestId",
+    "pull_request_id",
     "pr_number",
     "number",
     "merge_request_iid",
     "mergeRequestIid",
     "mr_iid",
     "iid",
+    "index",
 )
 MCP_HEAD_KEYS = ("head", "source_branch", "sourceBranch", "branch")
+MCP_BRANCH_KEYS = ("branch", "branch_name", "branchName", "name", "ref")
+MCP_PATH_KEYS = {"path", "file_path", "filepath", "new_path", "previous_path"}
+MCP_CONTENT_KEYS = {"content", "action", "new_str"}
 
 
 @dataclass
@@ -2969,6 +3331,9 @@ class McpCall:
     write: bool = False
     unrecognized: bool = False
     texts: list[str] = field(default_factory=list)
+    strings: list[str] = field(default_factory=list)  # every string argument
+    files: list[str] = field(default_factory=list)  # repository files the call writes
+    deletes: list[str] = field(default_factory=list)  # branches the call deletes
     pr: int | None = None
     head: str = ""
     opens: bool = False
@@ -2990,16 +3355,31 @@ def split_mcp_name(tool_name: str) -> tuple[str, str] | None:
     return server, tool
 
 
-def _mcp_texts(value: object, out: list[str], key: str = "") -> None:
+def _mcp_words(name: str) -> list[str]:
+    """A tool's name as lower-case words, without the forge's own name, and with a merge or
+    pull request as one word, so "merge" is only ever a verb."""
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+    snake = re.sub(r"[^a-z0-9]+", "_", snake)
+    snake = re.sub(r"(?:merge|pull)_request", "mr", snake)
+    return [w for w in snake.split("_") if w and not FORGE_MCP_SERVER_RE.fullmatch(w)]
+
+
+def _mcp_walk(value: object, call: McpCall, key: str = "", parent: str = "") -> None:
     if isinstance(value, str):
-        if key.lower() in MCP_TEXT_KEYS and value.strip():
-            out.append(value)
+        call.strings.append(value)
+        low = key.lower()
+        text = low in MCP_TEXT_KEYS or (low == "new_str" and "description" in parent)
+        if (text or (low == "query" and "mutation" in value)) and value.strip():
+            call.texts.append(value)
     elif isinstance(value, dict):
+        writes = any(str(name).lower() in MCP_CONTENT_KEYS for name in value)
         for name, item in value.items():
-            _mcp_texts(item, out, str(name))
+            if writes and str(name).lower() in MCP_PATH_KEYS and isinstance(item, str):
+                call.files.append(item)
+            _mcp_walk(item, call, str(name), key)
     elif isinstance(value, list):
         for item in value:
-            _mcp_texts(item, out, key)
+            _mcp_walk(item, call, key, parent)
 
 
 def _mcp_number(arguments: dict) -> int | None:
@@ -3011,7 +3391,23 @@ def _mcp_number(arguments: dict) -> int | None:
             return value
         if isinstance(value, str) and value.isdigit() and int(value) > 0:
             return int(value)
-    return None
+    url = arguments.get("url")
+    match = PR_URL_RE.search(url) if isinstance(url, str) else None
+    return int(match.group(1)) if match else None
+
+
+def _mcp_reads(words: list[str], method: str, arguments: dict) -> bool:
+    first, last = words[0], words[-1]
+    if first in MCP_READ_VERBS:
+        return last not in MCP_LAST_WRITES
+    if last in ("read", "get", "list", "search"):
+        return first in MCP_NOUN_VERBS or first not in MCP_WRITE_VERBS
+    if first in MCP_WRITE_VERBS or last in MCP_WRITE_VERBS:
+        return False
+    if last == "graphql":
+        query = arguments.get("query")
+        return isinstance(query, str) and "mutation" not in query
+    return method.split("_")[0] in MCP_READ_VERBS
 
 
 def parse_mcp(
@@ -3023,35 +3419,141 @@ def parse_mcp(
         return None
     server, tool = parts
     call = McpCall(server=server, tool=tool)
-    extra = [re.compile(p, re.IGNORECASE) for p in extra_servers]
-    call.forge = bool(FORGE_MCP_SERVER_RE.search(server)) or any(p.search(server) for p in extra)
+    args = arguments if isinstance(arguments, dict) else {}
+    dispatcher = "_".join(_mcp_words(tool))
+    operation = args.get("name")
+    if dispatcher in MCP_DISPATCHERS and isinstance(operation, str):
+        call.tool = tool = operation
+        inner = args.get("inputs")
+        args = inner if isinstance(inner, dict) else args
+    call.forge = bool(
+        FORGE_MCP_SERVER_RE.search(server) or FORGE_MCP_SERVER_RE.search(tool)
+    ) or any(re.search(p, server, re.IGNORECASE) for p in extra_servers)
     if not call.forge:
         return call
-    args = arguments if isinstance(arguments, dict) else {}
     method = args.get("method")
     method = method.lower() if isinstance(method, str) else ""
-    if MCP_READ_RE.search(tool) and not MCP_WRITE_RE.search(tool):
+    words = _mcp_words(tool) or [tool.lower()]
+    if dispatcher == "execute_read" or _mcp_reads(words, method, args):
         return call
-    if MCP_WRITE_RE.search(tool):
-        call.write = True
-    else:
-        call.unrecognized = True
-    _mcp_texts(args, call.texts)
-    call.pr = _mcp_number(args)
-    low = tool.lower()
-    pull = "pull" in low or "merge_request" in low or low.endswith("_mr") or "_mr_" in low
-    if low.startswith("merge") and pull:
-        call.merges = True
-    elif "review" in low and pull and method not in ("delete_pending", "delete"):
-        call.reviews = "comment" not in low or "submit" in low
-    elif low.startswith("create") and pull and "review" not in low and "comment" not in low:
-        call.opens = True
-        for key in MCP_HEAD_KEYS:
-            value = args.get(key)
-            if isinstance(value, str) and value:
-                call.head = value.split(":")[-1]
-                break
+    call.write = words[0] in MCP_WRITE_VERBS or words[-1] in MCP_WRITE_VERBS
+    call.write = call.write or dispatcher in MCP_DISPATCHERS
+    call.unrecognized = not call.write
+    _mcp_walk(args, call)
+    if "file" in words or "files" in words:
+        call.files += [v for k, v in args.items() if k in MCP_PATH_KEYS and isinstance(v, str)]
+    if "branch" in words and (words[0] in ("delete", "remove") or method == "delete"):
+        named = next((args[k] for k in MCP_BRANCH_KEYS if isinstance(args.get(k), str)), "")
+        if named:
+            call.deletes.append(named[11:] if named.startswith("refs/heads/") else named)
+    _mcp_request_act(call, words, method, args)
     return call
+
+
+def _mcp_request_act(call: McpCall, words: list[str], method: str, args: dict) -> None:
+    """Whether the call opens, reviews or merges a pull or merge request (REVIEW-13). Only a
+    call that submits a verdict is a review: asking for a reviewer, resolving a thread and
+    deleting a review are not."""
+    call.pr = _mcp_number(args)
+    if words[-1] == "graphql":
+        call.merges = any(GRAPHQL_MERGE_RE.search(t) for t in call.texts)
+        return
+    if "mr" not in words and "pr" not in words:
+        return
+    first, last = words[0], words[-1]
+    stopped = {"disable", "cancel"} & {first, method}
+    if first in ("merge", "accept") or ("merge" in (last, method) and not stopped):
+        call.merges = True
+    elif "review" in words or first == "approve" or method == "approve":
+        verb = method or first
+        call.reviews = (
+            verb in ("approve", "create", "submit", "submit_pending", "save", "add")
+            and "comment" not in words
+            and not (verb == "create" and "pending" in words)
+        )
+    elif set(words) <= {"create", "open", "new", "save", "write", "mr", "pr", "repo", "draft"}:
+        saves = first == "save" and call.pr is None
+        call.opens = saves or first in ("create", "open") or method == "create"
+        if call.opens:
+            heads = (args[k] for k in MCP_HEAD_KEYS if isinstance(args.get(k), str) and args[k])
+            call.head = next(heads, "").split(":")[-1]
+
+
+# Tools of servers that are no forge but do what the Bash and file tools do, by exact name.
+MCP_SHELL_TOOLS = {"start_process", "execute_command", "run_command", "bash", "shell", "exec"}
+MCP_FILE_READERS = {"read_file", "read_text_file", "read_multiple_files"}
+MCP_FILE_WRITERS = {"write_file", "edit_file", "append_file", "create_file", "delete_file"}
+MCP_FILE_MOVERS = {"move_file", "copy_file"}
+MCP_GIT_TOOLS = {"git_add", "git_commit", "git_push"}
+MCP_GIT_FLAGS = {
+    "all": "--all",
+    "amend": "--amend",
+    "force": "--force",
+    "forceWithLease": "--force-with-lease",
+    "force_with_lease": "--force-with-lease",
+    "noVerify": "--no-verify",
+    "no_verify": "--no-verify",
+    "tags": "--tags",
+    "delete": "--delete",
+}
+
+
+def _mcp_tool(tool: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", tool).lower().replace("-", "_")
+
+
+def _strings(arguments: dict, *keys: str) -> list[str]:
+    out: list[str] = []
+    for key in keys:
+        value = arguments.get(key)
+        items = value if isinstance(value, list) else [value]
+        out += [item for item in items if isinstance(item, str) and item]
+    return out
+
+
+def mcp_command(tool: str, arguments: object) -> str:
+    """The shell command an MCP tool of a server that is no forge runs, or an empty string: the
+    command string of a shell tool, or the git call a git tool stands for."""
+    if not isinstance(arguments, dict):
+        return ""
+    name = _mcp_tool(tool)
+    if name in MCP_SHELL_TOOLS:
+        command = arguments.get("command")
+        return command if isinstance(command, str) else ""
+    if name not in MCP_GIT_TOOLS:
+        return ""
+    words = ["git"]
+    for where in _strings(arguments, "repo_path", "path")[:1]:
+        words += ["-C", where]
+    words.append(name[4:])
+    words += [flag for key, flag in MCP_GIT_FLAGS.items() if arguments.get(key) is True]
+    if name == "git_commit":
+        for message in _strings(arguments, "message"):
+            words += ["-m", message]
+    elif name == "git_add":
+        words += ["--", *_strings(arguments, "files")]
+    else:
+        remote = _strings(arguments, "remote")[:1]
+        branch = _strings(arguments, "branch")[:1]
+        words += (remote or ["origin"]) + branch if branch else remote
+    return " ".join(shlex.quote(w) for w in words)
+
+
+def mcp_files(tool: str, arguments: object) -> tuple[list[str], list[str]]:
+    """The files an MCP file tool of a server that is no forge reads and writes."""
+    if not isinstance(arguments, dict):
+        return [], []
+    name = _mcp_tool(tool)
+    paths = _strings(arguments, "path", "paths", "file_path", "relative_path")
+    if name in MCP_FILE_READERS:
+        return paths, []
+    if name in MCP_FILE_WRITERS:
+        return [], paths
+    if name in MCP_FILE_MOVERS:
+        source = _strings(arguments, "source")
+        target = _strings(arguments, "destination")
+        return source, target + (source if name == "move_file" else [])
+    return [], []
 
 
 PR_URL_RE = re.compile(r"/(?:pull|pulls|merge_requests)/(\d+)\b")

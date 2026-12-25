@@ -462,6 +462,10 @@ def decide(
         if where:
             add("ask", "PROD-1", f"{facts.program} reaches production ({where}) and {why}")
 
+    leaked = command_mod.credential_print(command)
+    if leaked:
+        add("ask", "SECRET-2", leaked)
+
     carried = command_mod.carried_text(parsed, cwd)
     if carried:
         for finding in text.attribution_findings(carried, cfg):
@@ -729,15 +733,28 @@ def decide_mcp(
     session: str = "",
 ) -> Decision:
     """An MCP tool call. A forge tool that writes asks like the gh or glab verb it stands for
-    (ASK-3), one the hook cannot classify asks too, and the title, body and message it carries
-    are scanned for attribution (ATTR-1, ATTR-2). A read, or a tool of any other server, is
-    allowed with no rule."""
+    (ASK-3), one the hook cannot classify asks too, the title, body and message it carries are
+    scanned for attribution (ATTR-1, ATTR-2) and every string for key shapes (SECRET-1), and
+    deleting a protected branch (PUSH-1) or writing a guarded file (GUARD-2) is decided as in
+    the shell. A tool of another server that runs a shell command, a git command or a file
+    operation is decided like the Bash or file tool it stands for. Anything else is allowed with
+    no rule."""
     cfg = cfg or config_mod.Config()
     titles = registry.titles()
     fixes = registry.fixes()
     decision = Decision()
     call = command_mod.parse_mcp(tool_name, arguments, cfg.mcp_forge_servers)
-    if call is None or not call.forge or not (call.write or call.unrecognized):
+    if call is None:
+        return decision
+    if not call.forge:
+        command = command_mod.mcp_command(call.tool, arguments)
+        if command:
+            return decide(command, cwd, cfg, session)
+        reads, writes = command_mod.mcp_files(call.tool, arguments)
+        read = decide_files("Read", reads, cwd, cfg)
+        written = decide_files("Write", writes, cwd, cfg)
+        return written if written.rules else read
+    if not (call.write or call.unrecognized):
         return decision
 
     def add(permission: str, rule: str, reason: str) -> None:
@@ -745,6 +762,16 @@ def decide_mcp(
 
     for finding in text.attribution_findings("\n".join(call.texts), cfg):
         add("deny", finding.rule, f"{finding.name} ({finding.excerpt})")
+    if cfg.scan_staged:
+        found = text.secret_findings("\n".join(call.strings), cfg.extra_secret_patterns)
+        for name in dict.fromkeys(finding.name for finding in found):
+            add("deny", "SECRET-1", f"{name} in the arguments of {call.name}")
+    deleted = [b for b in call.deletes if b in cfg.protected_branches]
+    if deleted:
+        add("deny", "PUSH-1", f"deleting {', '.join(deleted)}")
+    guarded = [p for p in call.files if command_mod.is_guard_config(p)]
+    if guarded:
+        add("ask", "GUARD-2", f"{', '.join(guarded[:3])} changes what the guard does")
     today = datetime.now(timezone.utc).date()
     quiet = {q["rule"]: q["until"] for q in cfg.quiet_rules if q["until"] >= today}
     if call.unrecognized:
@@ -757,7 +784,9 @@ def decide_mcp(
         else:
             add("ask", "ASK-3", f"{call.name} publishes or changes something on the forge")
     if call.merges:
-        separate_sessions(decision, [(call.pr, "")], session, cwd, cfg)
+        # An MCP merge never means the checked-out branch, so one with no number is refused.
+        branch = "" if call.pr else "(not named)"
+        separate_sessions(decision, [(call.pr, branch)], session, cwd, cfg)
     apply_mode(decision, cfg, titles, fixes)
     if cfg.problems:
         decision.reasons.append("config: " + "; ".join(cfg.problems))
