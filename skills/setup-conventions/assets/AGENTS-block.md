@@ -18,6 +18,9 @@ The rule ids below are stable and defined in that repository's `rules/registry.j
   secret (SECRET-2).
 - Commits are gated on exit codes (TEST-5). One pull request per plan step, complete or not at
   all (SLICE-1, SLICE-2).
+- A check that could not run is reported as not run, with the reason, never as a pass (TEST-8,
+  CLOUD-2). A cloud session first says whether these rules, the skills and the guard loaded
+  (CLOUD-1).
 - Every factual claim carries Verified, Measured, Inferred or Planned (EVID-1).
 - Before exploring an area, read `GLOSSARY.md` and the records under `docs/adr/` that touch it;
   output that contradicts a record says so (DECIDE-6).

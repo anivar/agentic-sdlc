@@ -1004,6 +1004,61 @@
       "status": "active"
     },
     {
+      "id": "TEST-8",
+      "title": "A check that could not run is not a pass",
+      "statement": "A gate that could not check (a missing tool, an unset secret, an absent input, an invalid pattern) MUST exit non-zero, with a status or message that tells it from a finding, and MUST NOT report a pass. A required check that is skipped has not passed.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "test-first",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "TEST-9",
+      "title": "A missing value fails its assertion",
+      "statement": "An assertion MUST fail when the value it reads is missing. A comparison that is unknown or false on a null (SQL <> inside an IF, a NaN, an absent key) MUST be written in its null-safe form. The proof is a run with the code that produces the value switched off.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "test-first",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "TEST-10",
+      "title": "One run reports every failure",
+      "statement": "A suite SHOULD report every broken rule in one run: a failed check is recorded, its side effects are undone and the file goes on. Where it does, the verdict MUST read the recorded failures as well as the exit code, and a probe that fails on purpose MUST prove that the runner fails.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "test-first",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "TEST-11",
+      "title": "A guard is tested by an attempt to get round it",
+      "statement": "A rule that restrains a caller MUST be tested as that caller, with that caller's privileges, by at least one attempt to get round it. State the guard relies on (a flag, a memo, a setting, an order of checks) MUST NOT be writable by the party it restrains.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "test-first",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "TEST-12",
+      "title": "A check derives what it covers",
+      "statement": "A check over a class of things MUST derive its list from the code, the catalogue or a naming convention, never from a hand-kept list alone, so that a new member nothing covers fails the check.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "test-first",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
       "id": "SLICE-1",
       "title": "One change per step, reviewable in one sitting",
       "statement": "Work MUST land as small, independently reviewable pieces with clear acceptance, one pull request per plan step, so the review load stays low.",
@@ -1093,6 +1148,28 @@
       ],
       "owner": "thin-slices",
       "since": "1.0.0",
+      "status": "active"
+    },
+    {
+      "id": "SLICE-9",
+      "title": "Parallel work claims no taken number",
+      "statement": "Before a change takes the next number in a shared sequence (a decision record, a migration, a rule id), the open pull requests MUST be read as well as the default branch, and the number is checked again before the merge. On a collision, the change that merges later is renumbered.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "thin-slices",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "SLICE-10",
+      "title": "A stacked change says what ran on it",
+      "statement": "A pull request whose base is another working branch MUST name its base, the merge order and the checks that ran at its head. No checks at the head MUST be reported as not run, never as passing: a workflow that triggers only for pull requests into the default branch does not start on a stacked one. The full gate runs once the base is the default branch.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "thin-slices",
+      "since": "2.3.0",
       "status": "active"
     },
     {
@@ -1213,6 +1290,17 @@
       "since": "1.0.0",
       "status": "active",
       "notes": "Rewritten from codebase-design (mattpocock/skills), after Ousterhout's design it twice."
+    },
+    {
+      "id": "DESIGN-6",
+      "title": "A definition has one home",
+      "statement": "A function, rule or view MUST be defined in one place and changed there, never defined again by a later file. Two branches that each redefine it in a file of their own merge with no conflict, and one of the two changes is lost.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "deep-modules",
+      "since": "2.3.0",
+      "status": "active"
     },
     {
       "id": "SETUP-1",
@@ -1433,6 +1521,39 @@
       ],
       "owner": "session-handoff",
       "since": "2.0.0",
+      "status": "active"
+    },
+    {
+      "id": "CLOUD-1",
+      "title": "A cloud session checks what it loaded",
+      "statement": "A session in a cloud container MUST check at its start that the repository's agent instructions, the skills and the guard are loaded, and MUST name the missing ones before its first change. A plugin or hook installed on a person's computer does not reach the container.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "cloud-sessions",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "CLOUD-2",
+      "title": "What the container cannot check is reported as not run",
+      "statement": "A gate whose input the container lacks (a private list, a secret, a device, a display) MUST be reported as not run, with the reason and the place that runs it, and that place's result MUST be read before the change is called done.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "cloud-sessions",
+      "since": "2.3.0",
+      "status": "active"
+    },
+    {
+      "id": "CLOUD-3",
+      "title": "The agent file says what a session decides alone",
+      "statement": "The repository's agent file SHOULD say whether a cloud session may commit and push to its own working branch without a person. Where a person's yes is needed, the session MUST finish all work the yes does not cover, then ask once with the exact change, so that one answer releases it.",
+      "mechanisms": [
+        "skill"
+      ],
+      "owner": "cloud-sessions",
+      "since": "2.3.0",
       "status": "active"
     },
     {

@@ -16,7 +16,7 @@ metadata:
   version: 2.2.0
   tags: implementation, git, pull-requests, staging, secrets, incremental
   derived_from: incremental-implementation (addyosmani/agent-skills, MIT) for the slice cycle and scope discipline; the git, secret and go-ahead rules are the author's own
-  rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
+  rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 SLICE-9 SLICE-10 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
 ---
 
 # Thin slices
@@ -37,6 +37,8 @@ that keep a change small enough to review.
 | SLICE-6 | One decision per commit, per push, per post | Each is decided on its own, and a decision for one does not extend to the next. In agent mode, the default, the agent decides and the decision record keeps the rule (ASK-1, ASK-2, ASK-3 with AGENT-1). In confirm mode each waits for a person's yes (hook ask). |
 | SLICE-7 | Auto-merge only where allowed | Armed only where the decider allowed it for that repository and branch. A merge to a release branch is a deliberate human act. |
 | SLICE-8 | Fresh new files, confirmed deletions | Check the path is absent before writing a new file. Check a file is untracked before deleting it, or get the deletion confirmed. |
+| SLICE-9 | Parallel work claims no taken number | Before taking the next record, migration or rule number, list the files the open pull requests add, not only the ones on the default branch. Check again before the merge; the later one renumbers. |
+| SLICE-10 | A stacked change says what ran on it | State the base, the merge order and the checks at the head sha. A workflow with `pull_request: branches: [main]` starts nothing on a stacked change: say "not run", run the gate locally, and let CI run after the retarget to the default branch. |
 | STAGE-1 | Stage by path | Hook: `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, and `git commit -a` are refused. `git add -A src/` passes. |
 | PUSH-1 | No force push to a protected branch | Hook: refused. A protected branch moves by merged pull request only. |
 | PUSH-2 | Moving a tag is confirmed and explained | Hook: asks, and says that every workflow triggered on tag pushes runs again and release assets may be rebuilt. |
