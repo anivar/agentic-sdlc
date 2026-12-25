@@ -328,7 +328,7 @@ def test_the_wrapper_passes_the_hook_decision_through(repo: Path):
 def test_the_shell_hook_runs_through_the_wrapper():
     """Without the wrapper, a missing python3 is left to the agent's own failure handling."""
     hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-    shell = [e for e in hooks["hooks"]["PreToolUse"] if e["matcher"] == "Bash"]
+    shell = [e for e in hooks["hooks"]["PreToolUse"] if "Bash" in e["matcher"]]
     assert [h["command"] for h in shell[0]["hooks"]] == [
         'sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"'
     ]

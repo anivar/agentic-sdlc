@@ -110,6 +110,7 @@ def ask_examples():
 def test_agent_mode_never_asks(repo: Path, agent_mode: None, command: str):
     """No call stops at a prompt in agent mode: what confirm mode asks about either runs and is
     recorded, or is refused with a reason the agent acts on."""
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git")  # PUSH-3 compares hosts
     decision = guard.decide(command, repo, cfg())
     assert decision.permission in ("allow", "deny"), (command, decision.reason)
     assert "AGENT-1" in decision.rules or decision.permission == "deny", (command, decision.rules)
@@ -303,5 +304,8 @@ def test_the_hook_commands_need_no_args_field():
             for entry in group["hooks"]:
                 assert "args" not in entry, entry
                 assert entry["command"].startswith(
-                    ('python3 "${CLAUDE_PLUGIN_ROOT}/', 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"')
+                    (
+                        'python3 -I "${CLAUDE_PLUGIN_ROOT}/',
+                        'sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"',
+                    )
                 ), entry

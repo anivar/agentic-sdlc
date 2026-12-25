@@ -63,7 +63,9 @@ def command_rules(cfg: config_mod.Config) -> list[CommandRule]:
 
 
 # Files whose read SECRET-3 guards and whose edit GUARD-2 guards, in Claude Code's gitignore-style
-# path rules (a bare name matches at any depth). Example and template files stay readable.
+# path rules. A bare name matches at any depth under the working directories only; a read is also
+# rendered with //** in front, which matches it anywhere on the disk, the home directory included.
+# Example and template files stay readable.
 SECRET_READS = (
     ".env",
     ".env.local",
@@ -82,6 +84,14 @@ SECRET_READS = (
     "id_ecdsa",
     "id_ed25519",
     "credentials.json",
+    ".credentials.json",
+    ".aws/credentials",
+    ".codex/auth.json",
+    ".config/gh/hosts.yml",
+    ".config/glab-cli/config.yml",
+    ".docker/config.json",
+    ".kube/config",
+    ".pgpass",
     "*.pem",
     "*.key",
     "*.p12",
@@ -95,10 +105,18 @@ GUARD_EDITS = (
     ".pre-commit-config.yaml",
     ".claude/settings.json",
     ".claude/settings.local.json",
+    ".mcp.json",
     ".codex/config.toml",
     ".codex/hooks.json",
+    ".codex/rules/**",
     ".git/config",
+    ".git/config.worktree",
     ".git/hooks/**",
+    ".git/agentic-sdlc/**",
+    "~/.claude/settings.json",
+    "~/.codex/config.toml",
+    "~/.codex/hooks.json",
+    "~/.codex/rules/**",
     "~/.gitconfig",
     "~/.config/git/config",
 )
@@ -110,7 +128,8 @@ def claude_settings(cfg: config_mod.Config) -> dict:
     for rule in command_rules(cfg):
         text = " ".join(rule.tokens)
         deny.append(f"Bash({text} *)" if rule.open_ended else f"Bash({text})")
-    files = [f"Read({p})" for p in SECRET_READS] + [f"Edit({p})" for p in GUARD_EDITS]
+    files = [f"Read({where}{p})" for p in SECRET_READS for where in ("", "//**/")]
+    files += [f"Edit({p})" for p in GUARD_EDITS]
     permissions: dict[str, list[str]] = {"deny": deny + files if cfg.agent_decides else deny}
     if not cfg.agent_decides:
         permissions["ask"] = files

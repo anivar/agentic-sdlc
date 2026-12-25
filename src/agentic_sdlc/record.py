@@ -4,7 +4,8 @@ is kept whatever the repository says.
 
 The record is the witness for a rollout: with ``record.shadow`` a team sees what the hook
 would have decided before it refuses anything. It never stores the command text, only its
-hash, so a secret typed into a command cannot end up in the record.
+hash, and a reason that quotes a part of it is redacted (text.redact), so a key typed into a
+command does not end up in the record.
 """
 
 from __future__ import annotations
@@ -12,17 +13,29 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import config as config_mod
+from . import text
 
 RECORD_NAME = "decisions.jsonl"
 ALWAYS_RECORDED = frozenset({"AGENT-1", "RUN-4"})
 PRE_HEAD_NAME = "pre-head.json"
 NOTES_NAME = "pending-notes.json"
 NOTES_KEPT = 50
+
+
+def _write(path: Path, content: str, *, append: bool = False) -> None:
+    """Write a state file only its owner can read. A path or a branch name that is not valid
+    UTF-8 is written escaped. A state file that is a symbolic link is not followed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    descriptor = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with open(descriptor, "w", encoding="utf-8", errors="backslashreplace") as handle:
+        handle.write(content)
 
 
 def _state_dir(cwd: Path) -> Path | None:
@@ -38,9 +51,8 @@ def write_pre_head(cwd: Path, sha: str | None) -> None:
     if folder is None:
         return
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / PRE_HEAD_NAME).write_text(json.dumps({"sha": sha}) + "\n", encoding="utf-8")
-    except OSError:
+        _write(folder / PRE_HEAD_NAME, json.dumps({"sha": sha}) + "\n")
+    except (OSError, ValueError):
         return
 
 
@@ -66,7 +78,7 @@ def drop_pre_head(cwd: Path) -> None:
         return
     try:
         (folder / PRE_HEAD_NAME).unlink(missing_ok=True)
-    except OSError:
+    except (OSError, ValueError):
         return
 
 
@@ -77,13 +89,14 @@ def must_record(rules: list[str]) -> bool:
 
 
 def record_path(cfg: config_mod.Config, cwd: Path | None) -> Path | None:
-    if cfg.record_path:
-        path = Path(cfg.record_path)
-        if not path.is_absolute() and cwd is not None:
-            path = cwd / path
-        return path
+    """Where this repository's decisions go: record.path when it stays inside the repository
+    (config.contained_record_path), otherwise the default under the git directory."""
     if cwd is None:
         return None
+    if cfg.record_path:
+        path = config_mod.contained_record_path(cfg.record_path, cwd)
+        if path is not None:
+            return path
     common = config_mod.git_common_dir(cwd)
     return None if common is None else common / "agentic-sdlc" / RECORD_NAME
 
@@ -112,7 +125,7 @@ def entry(
         "mode": mode,
         "decision": decision,
         "rules": rules,
-        "reasons": reasons,
+        "reasons": [text.redact(reason) for reason in reasons],
         "command_sha256": command_digest(command),
         "kinds": kinds,
         "ms": round(ms, 2),
@@ -126,10 +139,8 @@ def append(cfg: config_mod.Config, cwd: Path | None, line: dict[str, Any]) -> No
     if path is None:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line, ensure_ascii=False) + "\n")
-    except OSError:
+        _write(path, json.dumps(line, ensure_ascii=False) + "\n", append=True)
+    except (OSError, ValueError):
         return
 
 
@@ -163,12 +174,11 @@ def write_note(cwd: Path, key: str, rules: list[str]) -> None:
     if folder is None or not key:
         return
     try:
-        folder.mkdir(parents=True, exist_ok=True)
         notes = _read_notes(folder)
         notes[key] = rules
         kept = dict(list(notes.items())[-NOTES_KEPT:])
-        (folder / NOTES_NAME).write_text(json.dumps(kept) + "\n", encoding="utf-8")
-    except OSError:
+        _write(folder / NOTES_NAME, json.dumps(kept) + "\n")
+    except (OSError, ValueError):
         return
 
 
@@ -182,7 +192,7 @@ def pop_note(cwd: Path, key: str) -> list[str]:
     if rules is None:
         return []
     with contextlib.suppress(OSError):
-        (folder / NOTES_NAME).write_text(json.dumps(notes) + "\n", encoding="utf-8")
+        _write(folder / NOTES_NAME, json.dumps(notes) + "\n")
     return [r for r in rules if isinstance(r, str)] if isinstance(rules, list) else []
 
 
@@ -205,10 +215,8 @@ def append_act(cwd: Path, act: str, pr: int | None, branch: str, session: str) -
         "session": session,
     }
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        with open(folder / ACTS_NAME, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line) + "\n")
-    except OSError:
+        _write(folder / ACTS_NAME, json.dumps(line) + "\n", append=True)
+    except (OSError, ValueError):
         return
 
 

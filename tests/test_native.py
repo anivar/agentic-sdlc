@@ -46,6 +46,25 @@ def test_example_files_stay_readable():
         assert not re.fullmatch(pattern.replace(".", r"\.").replace("*", ".*"), ".env.example")
 
 
+def test_a_secret_outside_the_project_is_covered():
+    # A bare name matches only under the working directories, so ~/.ssh/id_rsa needs //**.
+    deny = native.claude_settings(config_mod.from_dict({"mode": "agent"}))["permissions"]
+    rules = deny["deny"] + deny.get("ask", [])
+    for name in ("id_rsa", ".aws/credentials", ".codex/auth.json", ".config/gh/hosts.yml"):
+        assert f"Read({name})" in rules and f"Read(//**/{name})" in rules, name
+
+
+def test_the_guards_own_files_are_edit_rules():
+    for path in (
+        "~/.claude/settings.json",
+        ".mcp.json",
+        ".git/agentic-sdlc/**",
+        ".git/config.worktree",
+        ".codex/rules/**",
+    ):
+        assert path in native.GUARD_EDITS
+
+
 def test_the_protected_branches_come_from_the_config():
     deny = native.claude_settings(CFG)["permissions"]["deny"]
     assert "Bash(git push --force origin release *)" in deny

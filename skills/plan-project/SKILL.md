@@ -14,10 +14,10 @@ compatibility: Any project. Writes docs/plan/PLAN.md unless told another path.
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.2.0
+  version: 2.3.0
   tags: planning, specification, assumptions, gates, rollout, decisions
   derived_from: spec-driven-development (addyosmani/agent-skills, MIT) for the human review gate between phases and the assumption list; the Elephant-Goldfish Model (google/elephant-goldfish-model, Apache-2.0) for comparing the plan with the ask, restated without its text; the template and the decider profile are the author's own
-  rules: PLAN-1 TICKET-1 PLAN-2 PLAN-3 PLAN-4 PLAN-5 PLAN-6 PLAN-7 PLAN-8 PLAN-9 PLAN-10 EVID-1 VOICE-2 VOICE-8 VOICE-9 VOICE-13 GRILL-3 REVIEW-7 REVIEW-11
+  rules: PLAN-1 TICKET-1 PLAN-2 PLAN-3 PLAN-4 PLAN-5 PLAN-6 PLAN-7 PLAN-8 PLAN-9 PLAN-10 REVIEW-15 EVID-1 VOICE-2 VOICE-8 VOICE-9 VOICE-13 GRILL-3 REVIEW-7 REVIEW-11
 ---
 
 # Plan a project
@@ -86,7 +86,7 @@ Cut in this order: <list>. Never cut: <list>.
 | PLAN-5 | Gates carry escalation ladders | A self-service path, a named role, the lanes that pass without the decider, a ceiling, each with a response time. |
 | PLAN-6 | No resourcing, trivia or blocker words | No headcount, no operational trivia, no alarm phrases (blocker, urgent, critical) in a repository document, no follow-up-ticket line where a decision belongs; severity lives in the tracker. |
 | PLAN-7 | Decisions in the decider's words | Options in the table; the decision recorded in the decider's own words, with who decides and by when. The decider approves; each delivery step names a team or role as its owner. |
-| PLAN-8 | Newest production version | Check what the platform runs in production, then decide. Never design on a beta; never choose an older version to stay compatible with something not in production. |
+| PLAN-8 | Newest production version | Check what the platform runs in production, then decide. Never design on a beta; never choose an older version to stay compatible with something not in production. Where the repository sets a release-age window, newest is the newest release past it (REVIEW-15). |
 | PLAN-9 | Platform changes prove out on staging | Validated there before production. |
 | PLAN-10 | Reconcile the plan with the ask | Read the ask again next to the plan and quote both texts wherever they contradict. Correct a slip in the plan to match the ask; a deliberate departure becomes a Decisions row with options, who decides and by when (PLAN-7). List an addition the ask did not raise when it changes an interface, a dependency or what ships; other additions need no list. |
 

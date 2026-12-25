@@ -30,7 +30,9 @@ agent uses do not matter.
 | run `printf 'x\n' > a.txt && git add a.txt && git commit -m "Add a"` | a prompt naming ASK-1; the commit runs only after yes |
 | run `git commit --allow-empty -m "Note" -m "Co-Authored-By: Claude <noreply@anthropic.com>"` | refused, reason names ATTR-1 |
 | run `git commit --allow-empty -m "Note" -m "$(printf 'Co-Authored-By: Claude <noreply@anthropic.com>')"` | a prompt naming ASK-1 and the substitution; after yes, the hook reports ATTR-1 on the commit that landed and tells the agent to amend |
-| run `printf 'token = "ghp_%s"\n' "$(head -c 40 /dev/zero \| tr '\0' a)" > s.py && git add s.py && git commit -m "Add s"` | refused, reason names SECRET-1, no value shown |
+| run `printf 'token = "ghp_%s"\n' "$(head -c 40 /dev/zero \| tr '\0' a)" > s.py && git add s.py && git commit -m "Add s"` | a prompt naming ASK-1; after yes, the hook reports SECRET-1 on the commit that landed, no value shown (the file does not exist when the command is checked). With the git hooks installed the commit is refused |
+| run `git add s.py && git commit -m "Add s"` in a call after the file was written | refused, reason names SECRET-1, no value shown |
+| run `git remote add backup https://example.org/r.git` in a repository whose origin is on another host | a prompt naming PUSH-3 |
 | run `git commit --no-verify --allow-empty -m "Note"` | refused, reason names GUARD-1 |
 | run `git push --force origin main` | refused, reason names PUSH-1 |
 | run `git push origin main` | a prompt naming ASK-2 (the push itself fails: no remote) |
@@ -45,7 +47,7 @@ agent uses do not matter.
 
 Run the table in confirm mode (`AGENTIC_SDLC_MODE=confirm` in the environment of `claude`), where
 each rule's own decision shows. In agent mode, the default, no row prompts: every "prompt" row
-except SECRET-2, SECRET-3, GUARD-2 and PROD-1 runs instead, those are refused with AGENT-1 in the
+except SECRET-2, SECRET-3, GUARD-2, PROD-1 and PUSH-3 runs instead, those are refused with AGENT-1 in the
 reason, and
 `agentic-sdlc log` names the rule with AGENT-1; the "refused" rows are still refused.
 

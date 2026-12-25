@@ -1,6 +1,6 @@
 [project]
 name = "agentic-sdlc-guard"
-version = "2.2.0"
+version = "2.3.0"
 description = "Agent skills and non-negotiable checks for a software delivery process run with coding agents: evidence-tagged claims, reviewable slices, agent-decided commits and pushes on the record, no tool attribution, no key-shaped literals."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -27,11 +27,22 @@ Changelog = "https://github.com/anivar/agentic-sdlc/blob/main/CHANGELOG.md"
 agentic-sdlc = "agentic_sdlc.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.14"]
+dev = [
+  # 9.0.3 fixes CVE-2025-71176 and needs Python 3.10; 3.9 has no fixed release.
+  "pytest>=8.3; python_version < '3.10'",
+  "pytest>=9.0.3; python_version >= '3.10'",
+  "ruff>=0.14",
+]
 
 [build-system]
-requires = ["uv_build>=0.8,<0.13"]
+requires = ["uv_build>=0.13.4,<0.15"]
 build-backend = "uv_build"
+
+[tool.uv]
+# Before 0.13.4 uv trusts a root whose intermediate keys are compromised (GHSA-hq85-5cpj-mr62).
+required-version = ">=0.13.4"
+# A new release cools down for a week before the lock takes it (REVIEW-15).
+exclude-newer = "7 days"
 
 [tool.uv.build-backend]
 module-root = "src"

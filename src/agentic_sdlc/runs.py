@@ -15,9 +15,8 @@ that session. Ending a run ends the agent's whole group (SIGTERM, then SIGKILL a
 grace), so no child of the agent outlives the run. The supervisor holds an exclusive lock on
 the run's lock file while it lives, and the kernel drops the lock when it dies, so a held lock
 is the proof that the supervisor is alive. A process is signalled only when it is provably this
-run's: the supervisor by its held lock; the agent's group by its group and session ids, or, once
-its leader is gone, by the group itself (POSIX does not reuse a process id while a process
-group with that id exists).
+run's: the supervisor by its held lock; the agent's group by its group id and the session its
+processes are in, which is the supervisor's.
 """
 
 from __future__ import annotations
@@ -36,8 +35,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agentic_sdlc import config as config_mod
+from agentic_sdlc import gitcall
 
 # The supervisor needs POSIX sessions, process groups and file locks: macOS and Linux.
+CLI = Path(__file__).resolve().parent / "cli.py"
 POSIX = os.name == "posix"
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SETTLED = {"done", "failed", "timed-out", "stopped", "lost"}
@@ -77,16 +78,18 @@ def agent_command(agent: str, prompt: str, budget: float) -> list[str]:
         return [
             "claude",
             "-p",
-            prompt,
             "--permission-mode",
             "auto",
             "--permission-prompts",
             "none",
             "--max-budget-usd",
             f"{budget:g}",
+            "--",  # a task that starts with a dash is text, not an option
+            prompt,
         ]
     if agent == "codex":
-        return ["codex", "exec", prompt, "--sandbox", "workspace-write", "--approve-for-me"]
+        # --approve-for-me selects the workspace-write sandbox and refuses --sandbox beside it.
+        return ["codex", "exec", "--approve-for-me", "--", prompt]
     raise RunError(f"unknown agent {agent!r}; use claude or codex")
 
 
@@ -101,7 +104,7 @@ def plan(
             "agentic-sdlc run needs macOS or Linux: it uses POSIX sessions, process groups "
             "and file locks"
         )
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         raise RunError(f"run name {name!r} must match {NAME_RE.pattern}")
     if not task.strip():
         raise RunError("the task is empty; give the task and its finish condition")
@@ -121,7 +124,7 @@ def plan(
             f"a run named {name} exists; pick another name, or read it: agentic-sdlc runs read {name}"
         )
     branch = f"agent/{name}"
-    if _git(top, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
+    if gitcall.run(top, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[0] == 0:
         raise RunError(f"the branch {branch} exists; pick another name")
     worktree = top.parent / f"{top.name}.{name}"
     if worktree.exists():
@@ -159,18 +162,19 @@ def start(record: dict, wait: bool = False) -> int:
     if made.returncode != 0:
         raise RunError(f"git worktree add failed: {made.stderr.strip()}")
     file = Path(record["log"]).with_suffix(".json")
-    file.parent.mkdir(parents=True, exist_ok=True)
+    # The record holds the task and the log what the agent printed: for their owner alone.
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     record.update(state="starting", started=now())
     _save(file, record)
-    with open(record["log"], "ab") as log:
+    with open(record["log"], "ab", opener=_private) as log:
         supervisor = subprocess.Popen(
-            [sys.executable, "-m", "agentic_sdlc", "run", "--supervise", str(file)],
+            # By path and isolated: with -m the worktree's own files could stand in for modules.
+            [sys.executable, "-I", str(CLI), "run", "--supervise", str(file)],
             cwd=record["worktree"],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             start_new_session=True,
-            env=_child_env(),
         )
     deadline = time.monotonic() + START_SECONDS
     while not _load(file).get("supervisor_pid"):
@@ -201,7 +205,7 @@ def supervise(file: Path) -> int:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     import fcntl  # POSIX only, like the sessions and signals below
 
-    lock = open(_lock_file(file), "a")  # noqa: SIM115 - held open for this process's life
+    lock = open(_lock_file(file), "a", opener=_private)  # noqa: SIM115 - held open for this process's life
     fcntl.flock(lock, fcntl.LOCK_EX)
     record = _load(file)
     if record.get("state") != "starting":
@@ -271,6 +275,8 @@ def load_all(cwd: Path) -> list[dict]:
 
 
 def load_one(name: str, cwd: Path) -> dict:
+    if not NAME_RE.fullmatch(name):
+        raise RunError(f"run name {name!r} must match {NAME_RE.pattern}")
     file = runs_dir(cwd) / f"{name}.json"
     if not file.exists():
         raise RunError(f"no run named {name}; agentic-sdlc runs lists them")
@@ -290,7 +296,8 @@ def _read(file: Path) -> dict:
 
 def read_log(name: str, cwd: Path, lines: int) -> str:
     """The last lines of the run's log, read from its end."""
-    log = Path(load_one(name, cwd)["log"])
+    load_one(name, cwd)
+    log = runs_dir(cwd) / f"{name}.log"  # by name: the record's own field could point anywhere
     if not log.exists():
         return ""
     with open(log, "rb") as handle:
@@ -386,11 +393,30 @@ def _agent_group_is_ours(record: dict) -> bool:
     if not pgid or not _group_exists(pgid):
         return False
     if not _process_exists(pgid):
-        return True  # a group without its leader is the group that leader made
+        # The leader is gone. The group is this run's when its members are in the supervisor's
+        # session; the id may have been reused since the record was written.
+        return supervisor in _group_sessions(pgid)
     try:
         return os.getpgid(pgid) == pgid and os.getsid(pgid) == supervisor
     except OSError:
         return False
+
+
+def _group_sessions(pgid: int) -> set[int]:
+    """The session ids of the processes in a group."""
+    try:
+        listed = subprocess.run(
+            ["ps", "-A", "-o", "pid=,pgid="], capture_output=True, text=True, timeout=5, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    sessions = set()
+    for line in listed.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[1] == str(pgid):
+            with contextlib.suppress(OSError, ValueError):
+                sessions.add(os.getsid(int(fields[0])))
+    return sessions
 
 
 def _process_exists(pid: int) -> bool:
@@ -431,13 +457,9 @@ def on_battery() -> bool:
     return "Battery Power" in result.stdout.splitlines()[0] if result.stdout else False
 
 
-def _child_env() -> dict[str, str]:
-    """The supervisor's environment: this one, with the package importable from its source
-    tree when it runs from a checkout rather than an install."""
-    env = dict(os.environ)
-    package_root = str(Path(__file__).resolve().parent.parent)
-    env["PYTHONPATH"] = os.pathsep.join(p for p in (package_root, env.get("PYTHONPATH", "")) if p)
-    return env
+def _private(path: str, flags: int) -> int:
+    """An opener whose new files only their owner can read."""
+    return os.open(path, flags, 0o600)
 
 
 def _load(file: Path) -> dict:
@@ -446,11 +468,15 @@ def _load(file: Path) -> dict:
 
 def _save(file: Path, record: dict) -> None:
     temporary = file.with_name(f"{file.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    with open(temporary, "w", encoding="utf-8", opener=_private) as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
     temporary.replace(file)
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    """git for the launcher, which writes a worktree: the repository's own hooks and file system
+    monitor do not run. Its checkout filters do, or the files would be wrong (Git LFS)."""
+    quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
     return subprocess.run(
-        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+        ["git", *quiet, "-C", str(cwd), *args], capture_output=True, text=True, check=False
     )

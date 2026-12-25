@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -36,6 +37,7 @@ if __name__ == "__main__" and str(PACKAGE_DIR) not in sys.path:
 
 from agentic_sdlc import (  # noqa: E402
     __version__,  # noqa: E402
+    gitcall,
     guard,
     native,
     record,
@@ -346,7 +348,7 @@ def cmd_guard(args: argparse.Namespace) -> int:
     else:
         print(f"{decision.permission}: {', '.join(decision.rules) or 'no rule matched'}")
         for reason in decision.reasons:
-            print(f"  {reason}")
+            print(f"  {text.printable(reason)}")
     return 1 if decision.permission == "deny" else 0
 
 
@@ -370,7 +372,7 @@ def cmd_check_text(args: argparse.Namespace) -> int:
             findings += text.secret_findings(body)
         for finding in findings:
             count += 1
-            print(f"{name}:{finding.line}: {finding.describe()}")
+            print(text.printable(f"{name}:{finding.line}: {finding.describe()}"))
     return 1 if count else 0
 
 
@@ -381,6 +383,8 @@ def cmd_check_pr(args: argparse.Namespace) -> int:
     cfg = config_mod.load(Path(args.config_dir).resolve())
     if args.strict:
         cfg.attribution_mode = "strict"
+    expected: int | None = None
+    unread = ""
     title, body, number, repo = args.title or "", args.body or "", args.pr, args.repo
     if args.event:
         event = json.loads(Path(args.event).read_text(encoding="utf-8"))
@@ -389,6 +393,8 @@ def cmd_check_pr(args: argparse.Namespace) -> int:
         body = body or pull.get("body") or ""
         number = number or pull.get("number")
         repo = repo or (event.get("repository") or {}).get("full_name")
+        if isinstance(pull.get("commits"), int):
+            expected = pull["commits"]
     commits: list[tuple[str, str]] = []
     if args.commits_file:
         blocks = Path(args.commits_file).read_text(encoding="utf-8").split("\n---\n")
@@ -398,14 +404,43 @@ def cmd_check_pr(args: argparse.Namespace) -> int:
             if block.strip()
         ]
     elif number and repo:
-        commits = fetch_pr_commits(repo, number)
+        fetched = fetch_pr_commits(repo, number)
+        if fetched is None:
+            unread = "the commits could not be listed, so they were not scanned"
+        else:
+            commits = fetched
+            unread = missing_commits(len(commits), expected)
     problems = scan_change_texts(
         [("title", title), ("body", body), *commits], cfg, args.require_signoff, annotate
     )
+    if unread:
+        problems += 1
+        annotate("error", "UNREAD", unread)
     if cfg.problems:
         annotate("warning", "CONFIG", "; ".join(cfg.problems))
     print(f"check-pr: {len(commits)} commit(s), {problems} problem(s)")
     return 1 if problems else 0
+
+
+# GitHub lists at most this many commits of a pull request.
+PR_COMMITS_LISTED = 250
+
+
+def missing_commits(read: int, expected: int | None) -> str:
+    """Why the commits read are not all of them, or an empty string. A commit nobody scanned
+    must not pass as clean."""
+    if expected is None:
+        if read < PR_COMMITS_LISTED:
+            return ""
+        return f"GitHub lists at most {PR_COMMITS_LISTED} commits, so there may be more; split it"
+    if read >= expected:
+        return ""
+    why = (
+        f"; GitHub lists at most {PR_COMMITS_LISTED}, so split the pull request"
+        if expected > PR_COMMITS_LISTED
+        else ""
+    )
+    return f"{read} of {expected} commits were read, and the rest were not scanned{why}"
 
 
 SIGNOFF_RE = re.compile(r"^Signed-off-by: .+", re.M)
@@ -431,11 +466,12 @@ def scan_change_texts(
 
 
 def plain_report(level: str, title: str, message: str) -> None:
-    print(f"{level.upper()} {title} {message}")
+    print(text.printable(f"{level.upper()} {title} {message}"))
 
 
-def fetch_pr_commits(repo: str, number: int) -> list[tuple[str, str]]:
-    """Commit messages of a pull request through the gh CLI (GH_TOKEN in CI)."""
+def fetch_pr_commits(repo: str, number: int) -> list[tuple[str, str]] | None:
+    """Commit messages of a pull request through the gh CLI (GH_TOKEN in CI), or None when they
+    could not be listed."""
     result = subprocess.run(
         [
             "gh",
@@ -446,12 +482,13 @@ def fetch_pr_commits(repo: str, number: int) -> list[tuple[str, str]]:
             ".[] | [.sha, .commit.message] | @json",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode != 0:
         annotate("warning", "FETCH", f"could not list commits: {result.stderr.strip()[:200]}")
-        return []
+        return None
     out: list[tuple[str, str]] = []
     for line in result.stdout.splitlines():
         try:
@@ -463,9 +500,9 @@ def fetch_pr_commits(repo: str, number: int) -> list[tuple[str, str]]:
 
 
 def annotate(level: str, title: str, message: str) -> None:
-    clean = message.replace("\n", " ").replace("\r", "")
+    clean = text.printable(message.replace("\r", "").replace("\n", " "))
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::{level} title={title}::{clean}")
+        print(f"::{level} title={title}::{clean.replace('%', '%25')}")
     else:
         print(f"{level}: {title}: {clean}")
 
@@ -498,7 +535,7 @@ def cmd_lint_voice(args: argparse.Namespace) -> int:
         body = path.read_text(encoding="utf-8", errors="replace")
         for finding in text.voice_findings(body):
             level = text.voice_level(finding)
-            print(f"{path}:{finding.line}: {finding.describe()}")
+            print(text.printable(f"{path}:{finding.line}: {finding.describe()}"))
             if levels[level] >= threshold:
                 failing += 1
     return 1 if failing else 0
@@ -649,7 +686,7 @@ def cmd_check_skills(args: argparse.Namespace) -> int:
                 problems.append(f"{path.relative_to(root)}: forbidden token present")
                 break
     for problem in problems:
-        print(problem)
+        print(text.printable(problem))
     print(f"check-skills: {len(names)} skill(s), {len(problems)} problem(s)")
     return 1 if problems else 0
 
@@ -709,7 +746,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         except ValueError as exc:
             problems.append(f"{config_mod.CONFIG_NAME}: {exc}")
     for problem in problems:
-        print(problem)
+        print(text.printable(problem))
     print(f"validate: {len(problems)} problem(s)")
     return 1 if problems else 0
 
@@ -800,7 +837,6 @@ def cmd_coverage(args: argparse.Namespace) -> int:
 
 HOOK_MARK = "# agentic-sdlc hook"
 HOOK_NAMES = ("commit-msg", "pre-commit", "pre-push", "reference-transaction")
-ZERO_SHA = "0" * 40
 
 
 def cmd_check_commit_msg(args: argparse.Namespace) -> int:
@@ -810,7 +846,7 @@ def cmd_check_commit_msg(args: argparse.Namespace) -> int:
     message = "\n".join(line for line in body.splitlines() if not line.startswith("#"))
     findings = text.attribution_findings(message, cfg)
     for finding in findings:
-        print(f"agentic-sdlc {finding.describe()}")
+        print(text.printable(f"agentic-sdlc {finding.describe()}"))
     if findings:
         print(
             "agentic-sdlc: the commit message carries tool attribution; the signer is the operator of record (ATTR-1)"
@@ -833,36 +869,56 @@ def cmd_check_staged(args: argparse.Namespace) -> int:
 
 
 def cmd_check_push(args: argparse.Namespace) -> int:
-    """pre-push hook: PUSH-1 over the ref lines git passes on stdin."""
+    """pre-push hook: PUSH-1 over the ref lines git passes on stdin, and ATTR-1, ATTR-2 and
+    SECRET-1 over the commits the push sends, which no hook saw when a library wrote them."""
     where = Path(args.config_dir).resolve()
     cfg = config_mod.load(where)
     protected = set(cfg.protected_branches)
     problems = 0
+    pushes: list[tuple[str, str]] = []
     for line in sys.stdin.read().splitlines():
         parts = line.split()
         if len(parts) != 4:
             continue
         _local_ref, local_sha, remote_ref, remote_sha = parts
+        pushes.append((local_sha, remote_sha))
         branch = remote_ref[len("refs/heads/") :] if remote_ref.startswith("refs/heads/") else None
         if branch is None or branch not in protected:
             continue
-        if local_sha == ZERO_SHA:
+        if guard.is_zero(local_sha):
             print(f"agentic-sdlc PUSH-1: deleting protected branch {branch} is refused")
             problems += 1
             continue
-        if remote_sha == ZERO_SHA:
+        if guard.is_zero(remote_sha):
             continue
-        ancestor = subprocess.run(
-            ["git", "-C", str(where), "merge-base", "--is-ancestor", remote_sha, local_sha],
-            capture_output=True,
-            check=False,
+        # An id git does not know reads as "not an ancestor", as it should.
+        code, _out = gitcall.run(
+            where, "merge-base", "--is-ancestor", remote_sha, local_sha, timeout=guard.SCAN_SECONDS
         )
-        if ancestor.returncode != 0:
+        if code != 0:
             print(
                 f"agentic-sdlc PUSH-1: push to {branch} is not a fast-forward of {remote_sha[:7]}; a protected branch moves by merged pull request"
             )
             problems += 1
-    return 1 if problems else 0
+    try:
+        findings, warnings, checked = guard.pushed_findings(where, pushes, cfg)
+    except guard.ScanError as exc:
+        print(f"agentic-sdlc: {exc}; the push is refused")
+        return 1
+    if checked is None:
+        print(
+            f"agentic-sdlc: this push sends more than {guard.LANDED_LIMIT} new commits; they were "
+            "not checked here, and the pull request check scans them",
+            file=sys.stderr,
+        )
+    for finding in findings:
+        print(text.printable(f"agentic-sdlc {finding}"))
+    for warning in warnings[:10]:
+        print(
+            text.printable(f"agentic-sdlc warning, not refused, in older history: {warning}"),
+            file=sys.stderr,
+        )
+    return 1 if problems or findings else 0
 
 
 def cmd_check_landed(args: argparse.Namespace) -> int:
@@ -876,7 +932,11 @@ def cmd_check_landed(args: argparse.Namespace) -> int:
         parts = line.split()
         if len(parts) == 3:
             updates.append((parts[0], parts[1], parts[2]))
-    findings, checked = guard.landed_findings(where, updates, cfg)
+    try:
+        findings, checked = guard.landed_findings(where, updates, cfg)
+    except guard.ScanError as exc:
+        print(f"agentic-sdlc: {exc}; the branch update is refused", file=sys.stderr)
+        return 1
     if checked is None:
         print(
             f"agentic-sdlc: this update lands more than {guard.LANDED_LIMIT} new commits; they "
@@ -885,12 +945,13 @@ def cmd_check_landed(args: argparse.Namespace) -> int:
         )
         return 0
     for finding in findings:
-        print(f"agentic-sdlc {finding}", file=sys.stderr)
+        print(text.printable(f"agentic-sdlc {finding}"), file=sys.stderr)
     if findings:
         print(
             "agentic-sdlc: the branch update was refused, so the commit did not land. Fix the "
             "message or remove the literal and commit again; the hooks that --no-verify skips "
-            "do not cover this check",
+            "do not cover this check. If the commits are someone else's, fetch them into a "
+            "remote-tracking branch first (git fetch origin), then update the local branch",
             file=sys.stderr,
         )
     return 1 if findings else 0
@@ -902,7 +963,10 @@ def installed_package_dir(git_dir: Path) -> Path:
 
 
 def hook_script(name: str, cli: Path) -> str:
-    call = f'python3 "{cli}"'
+    # -I: neither the repository nor PYTHON* variables choose the modules the check loads. The
+    # path is quoted for the shell, since a folder name may hold anything.
+    where = shlex.quote(str(cli))
+    call = f"python3 -I {where}"
     if name == "commit-msg":
         body = f'{call} check-commit-msg "$1" --config-dir "$(git rev-parse --show-toplevel)"'
     elif name == "pre-commit":
@@ -919,32 +983,36 @@ def hook_script(name: str, cli: Path) -> str:
     return (
         "#!/bin/sh\n"
         f"{HOOK_MARK}: {name}, written by `agentic-sdlc hooks install`; remove with `agentic-sdlc hooks uninstall`\n"
-        f'if [ ! -f "{cli}" ]; then echo "agentic-sdlc: {cli} is missing; reinstall the hooks or remove this file" >&2; exit 1; fi\n'
+        f"if [ ! -f {where} ]; then echo {where} >&2; "
+        'echo "agentic-sdlc: this file is missing; reinstall the hooks or remove this hook" >&2; exit 1; fi\n'
         f"{body}\n"
     )
 
 
-def _git_path(repo: Path, what: str) -> Path | None:
+def _git_path(repo: Path, *what: str) -> Path | None:
+    # Not through gitcall: it answers with the hooks folder it was told to ignore, and refuses a
+    # bare repository, which a person may name here. rev-parse runs no program.
     result = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--git-path", what],
+        ["git", "-c", "core.fsmonitor=false", "-C", str(repo), "rev-parse", *what],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
         check=False,
     )
     if result.returncode != 0:
         return None
-    path = Path(result.stdout.strip())
+    path = Path(result.stdout.rstrip("\n"))
     return (path if path.is_absolute() else repo / path).resolve()
 
 
 def hooks_dir(repo: Path) -> Path | None:
-    return _git_path(repo, "hooks")
+    return _git_path(repo, "--git-path", "hooks")
 
 
 def cmd_hooks(args: argparse.Namespace) -> int:
     repo = Path(args.dir).resolve()
     target = hooks_dir(repo)
-    common = config_mod.git_common_dir(repo)
+    common = _git_path(repo, "--git-common-dir")
     if target is None or common is None:
         print(f"hooks: {repo} is not a git repository")
         return 1
@@ -1024,11 +1092,12 @@ def cmd_log(args: argparse.Namespace) -> int:
     for entry in entries:
         shadow = " (shadow)" if entry.get("shadow") else ""
         rules = ", ".join(entry.get("rules", [])) or "-"
-        print(
+        shown = (
             f"{entry.get('ts', '?')}  {entry.get('event', '?'):<11} "
             f"{entry.get('decision', '?'):<5}{shadow}  {rules}  {entry.get('ms', '?')} ms  "
             f"{entry.get('command_sha256', '')}"
         )
+        print(text.printable(shown))
     return 0
 
 
@@ -1066,26 +1135,42 @@ def cmd_check_mr(args: argparse.Namespace) -> int:
     body = os.environ.get("CI_MERGE_REQUEST_DESCRIPTION", "")
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA", "")
     commits: list[tuple[str, str]] = []
-    if base:
-        result = subprocess.run(
-            ["git", "-C", args.config_dir, "log", "--format=%H%x1f%B%x1e", f"{base}..HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
+    unread = []
+    if not base:
+        unread.append(
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA is not set, so no commit was scanned; run this job in a "
+            "merge request pipeline"
         )
-        if result.returncode == 0:
-            for block in result.stdout.split("\x1e"):
-                if "\x1f" in block:
-                    sha, message = block.strip("\n").split("\x1f", 1)
-                    commits.append((f"commit {sha[:7]}", message))
-        else:
-            print(f"WARNING could not list commits: {result.stderr.strip()[:200]}")
+    else:
+        code, out = gitcall.run(
+            Path(args.config_dir),
+            "log",
+            "-z",
+            "--format=%H%n%B",
+            f"{base}..HEAD",
+            timeout=guard.SCAN_SECONDS,
+        )
+        if code != 0:
+            unread.append(
+                "the commits could not be listed, so they were not scanned; the job needs the full "
+                "history (GIT_DEPTH: 0)"
+            )
+        for block in filter(None, out.split("\0")):
+            sha, _, message = block.partition("\n")
+            commits.append((f"commit {sha[:7]}", message))
+    if os.environ.get("CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED", "").lower() == "true":
+        unread.append(
+            "GitLab cut the description at 2,700 characters, so the rest was not scanned; shorten it"
+        )
     problems = scan_change_texts(
         [("title", title), ("description", body), *commits],
         cfg,
         args.require_signoff,
         plain_report,
     )
+    for reason in unread:
+        problems += 1
+        plain_report("error", "UNREAD", reason)
     print(f"check-mr: {len(commits)} commit(s), {problems} problem(s)")
     return 1 if problems else 0
 

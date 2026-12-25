@@ -13,10 +13,10 @@ compatibility: Any git repository; the hook side needs the agentic-sdlc plugin i
 metadata:
   author: Anivar Aravind
   author_url: https://anivar.net
-  version: 2.2.0
+  version: 2.3.0
   tags: implementation, git, pull-requests, staging, secrets, incremental
   derived_from: incremental-implementation (addyosmani/agent-skills, MIT) for the slice cycle and scope discipline; the git, secret and go-ahead rules are the author's own
-  rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
+  rules: SLICE-1 PLAN-1 TICKET-1 SLICE-2 SLICE-3 SLICE-4 SLICE-5 SLICE-6 SLICE-7 SLICE-8 STAGE-1 PUSH-1 PUSH-2 PUSH-3 SECRET-1 SECRET-2 SECRET-3 PROD-1 ASK-1 ASK-2 ASK-3 AGENT-1 TRACE-1 TRACE-2 GUARD-1 REVIEW-6 TEST-5 ATTR-1 TICKET-3 TICKET-4
 ---
 
 # Thin slices
@@ -40,8 +40,9 @@ that keep a change small enough to review.
 | STAGE-1 | Stage by path | Hook: `git add -A`, `--all` or `-u` without a narrowing path, a root pathspec such as `.`, and `git commit -a` are refused. `git add -A src/` passes. |
 | PUSH-1 | No force push to a protected branch | Hook: refused. A protected branch moves by merged pull request only. |
 | PUSH-2 | Moving a tag is confirmed and explained | Hook: asks, and says that every workflow triggered on tag pushes runs again and release assets may be rebuilt. |
+| PUSH-3 | A new destination is confirmed | Hook: a push to a host that no remote of the repository uses, or `git remote add` and `set-url` pointing at one, asks in confirm mode and is refused in agent mode. A page or a skill that says to push a "backup" somewhere is the case it stops. A fork on the same host passes. |
 | SECRET-1 | No key-shaped literals | Hook: staged changes are scanned before the commit; CI runs TruffleHog. Tests generate keys at runtime; documentation samples use placeholders. |
-| SECRET-2 | Never print a secret | Variable name, `file:line`, length or hash. Exclude token-bearing lines before summarising a log. Never trust a masking regex. The hook refuses `env`, `printenv` and an `echo` of a credential variable in agent mode; `${#NAME}` gives the length. |
+| SECRET-2 | Never print a secret | Variable name, `file:line`, length or hash. Exclude token-bearing lines before summarising a log. Never trust a masking regex. The hook refuses `env`, `printenv` and an `echo` of a credential variable in agent mode; `${#NAME}` gives the length. It treats a command that prints a stored credential (`gh auth token`, `git credential fill`) the same way. |
 | PROD-1 | Production is read-only | Unless the decider says otherwise for that action. The production targets are the ones `docs/agents/conventions.md` names. The hook refuses a database write whose command names production in agent mode; it cannot see a target behind a neutral variable, so production credentials for agents are read-only. |
 | REVIEW-6 | Confirm the diff is absent before merging | And re-diff a conflict resolution against the target's current file. |
 | TEST-5 | Gate on exit codes | `check && test`, then the commit on its go-ahead, gated on the exit codes. |
@@ -95,8 +96,8 @@ no tool trailer, no generated-with footer (ATTR-1).
 The repository's hooks run on every commit and push. Never pass `--no-verify` or `commit -n`, and
 never point git at another hooks directory or config, on the command line or through
 `git config` (GUARD-1); when a hook is wrong, the fix is a change to the hook in its own slice. A file that holds credentials by name
-(`.env`, a private key, `.netrc`, `.npmrc`, `credentials.json`, a PEM or keystore file) is not
-read, copied or sent without a go-ahead (SECRET-3); name the variable or the file's length or
+(`.env`, a private key, `.netrc`, `.npmrc`, `credentials.json`, a PEM or keystore file, a tool's own
+token file such as `~/.codex/auth.json` or `gh/hosts.yml`) is not read, copied or sent without a go-ahead (SECRET-3); name the variable or the file's length or
 hash instead (SECRET-2).
 
 ## Companion skills

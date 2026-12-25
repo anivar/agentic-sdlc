@@ -11,7 +11,7 @@ conventions:
   variables:
     GIT_DEPTH: 0
   before_script:
-    - pip install --quiet uv
+    - pip install --quiet uv==0.13.12
   script:
     - uvx --from git+https://github.com/anivar/agentic-sdlc@v2.1.0 agentic-sdlc check-mr --config-dir .
     # add --strict to refuse any vendor mention, --require-signoff for a Signed-off-by on every commit
@@ -19,7 +19,7 @@ conventions:
 secrets:
   stage: test
   image:
-    name: trufflesecurity/trufflehog:3.99.2@sha256:47a84bc18a0d04a165498bbbd3bacfd84176661cbc91f8e0f85467f6a771e99a
+    name: trufflesecurity/trufflehog:3.101.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
     entrypoint: [""]
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

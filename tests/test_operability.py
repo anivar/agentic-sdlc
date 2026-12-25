@@ -37,7 +37,9 @@ def test_registry_examples_decide_as_written(
     repo: Path, rule_id: str, own: str, expected: str, command: str
 ):
     """Every example in the registry decides as its key says; when the key is the rule's own
-    decision, the rule itself is among the reasons."""
+    decision, the rule itself is among the reasons. The repository has an origin, because PUSH-3
+    compares a new destination with the hosts already in use."""
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git")
     decision = guard.decide(command, repo, NO_SCANNER)
     assert decision.permission == expected, (rule_id, command, decision.reason)
     if expected == own:

@@ -30,11 +30,13 @@
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
-          { "context": "tests 3.9" },
-          { "context": "tests 3.14" },
-          { "context": "plugin" },
-          { "context": "change-text" },
-          { "context": "secrets" }
+          { "context": "tests 3.9", "integration_id": 15368 },
+          { "context": "tests 3.14", "integration_id": 15368 },
+          { "context": "hook on the stock macOS python3", "integration_id": 15368 },
+          { "context": "plugin", "integration_id": 15368 },
+          { "context": "codex", "integration_id": 15368 },
+          { "context": "change-text", "integration_id": 15368 },
+          { "context": "secrets", "integration_id": 15368 }
         ]
       }
     }
