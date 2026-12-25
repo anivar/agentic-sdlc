@@ -303,5 +303,8 @@ def test_the_hook_commands_need_no_args_field():
             for entry in group["hooks"]:
                 assert "args" not in entry, entry
                 assert entry["command"].startswith(
-                    ('python3 "${CLAUDE_PLUGIN_ROOT}/', 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"')
+                    (
+                        'python3 -I "${CLAUDE_PLUGIN_ROOT}/',
+                        'sh "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"',
+                    )
                 ), entry

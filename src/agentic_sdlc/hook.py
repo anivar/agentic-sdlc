@@ -29,6 +29,13 @@ commands. If the hook cannot load, or fails outside the analysis, every shell co
 refused with exit 2, which Claude Code and Codex both treat as a block. A failed file check
 refuses only the guard's configuration and secret files.
 
+An event that cannot be read is refused before a call: nothing in it can be checked.
+
+Claude Code's Monitor tool runs a shell command and PowerShell one of its own; both are decided
+as shell commands. ``PreSkillShellCommand`` sends the commands a skill runs while it loads in the
+same form. Tools that send a file out of the session are checked like a read of it (SECRET-3),
+and CodeHost, which posts to the forge, like a forge write (ASK-3, ATTR-1).
+
 Codex sends a file edit as ``apply_patch`` with the patch in ``tool_input.command``; every
 file the patch names is checked as an edit.
 
@@ -40,6 +47,7 @@ and message are scanned for attribution (ATTR-1).
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -60,6 +68,11 @@ NO_PROMPT_MODES = {"bypassPermissions", "dontAsk"}
 FILE_TOOLS = {"Read", "Grep", "Edit", "Write", "MultiEdit", "NotebookEdit"}
 # Codex sends a file edit as one patch, with the patch text in tool_input.command.
 PATCH_TOOLS = {"apply_patch"}
+# Tools whose tool_input.command is run by a shell.
+SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
+# Tools that send a local file out of the session, and the inputs that name it.
+UPLOAD_TOOLS = {"Artifact", "SendUserFile", "Projects"}
+UPLOAD_KEYS = {"file_path", "local_path", "path", "paths", "files", "file_paths"}
 RECENT_COMMIT_SECONDS = 300
 
 
@@ -110,6 +123,23 @@ class Call:
                 return value
         return ""
 
+    @property
+    def read_paths(self) -> list[str]:
+        """The path of a file tool, and for Grep the file names its glob asks for."""
+        glob = self.input.get("glob") if self.tool == "Grep" else None
+        names = re.split(r"[{},\s]+", glob) if isinstance(glob, str) else []
+        return [p for p in (self.path, *names) if p]
+
+    @property
+    def upload_paths(self) -> list[str]:
+        """Every path a tool that sends files out names, in a string, a list or a list of
+        objects."""
+        found: list[str] = []
+        for key, value in self.input.items():
+            if key in UPLOAD_KEYS:
+                found += guard.strings_in(value)
+        return found
+
 
 # The reason an ask gets where the agent cannot show a prompt (Codex accepts only deny).
 NO_ASK_HELD = (
@@ -141,10 +171,12 @@ def report_error(exc: Exception) -> None:
 
 
 def read_event() -> dict | None:
-    raw = sys.stdin.read()
+    """The event, or None when stdin holds anything but one JSON object."""
     try:
-        event = json.loads(raw) if raw.strip() else {}
-    except ValueError:
+        source = getattr(sys.stdin, "buffer", None)
+        raw = source.read().decode("utf-8", errors="replace") if source else sys.stdin.read()
+        event = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
         return None
     return event if isinstance(event, dict) else None
 
@@ -154,12 +186,17 @@ def main(argv: list[str] | None = None) -> int:
     hook that cannot load or crashes refuses shell commands instead of letting them run."""
     argv = sys.argv[1:] if argv is None else argv
     event = read_event()
-    if event is None:
-        return 0
-    tool = event.get("tool_name") or ""
     before = "--post" not in argv
+    if event is None:
+        if not before:
+            return 0
+        return block(
+            "agentic-sdlc could not read the hook event, so its refusal rules cannot run and the "
+            "call is refused. Do not retry: a person checks the agent's version and the plugin"
+        )
+    tool = event.get("tool_name") or ""
     if LOAD_ERROR is not None:
-        if before and tool == "Bash":
+        if before and tool in SHELL_TOOLS:
             return block(
                 f"agentic-sdlc could not load ({LOAD_ERROR!r}), so its refusal rules cannot run "
                 "and every shell command is refused. Do not retry: a person reinstalls the plugin "
@@ -170,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch(Call(event), argv)
     except Exception as exc:  # noqa: BLE001 - fail closed for the shell, open for the rest
         report_error(exc)
-        if before and tool == "Bash":
+        if before and tool in SHELL_TOOLS:
             return block(
                 f"agentic-sdlc failed on this call ({exc!r}), so its refusal rules never ran and "
                 "the call is refused. Do not retry it: carry on with the next step and list it as "
@@ -181,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def dispatch(call: Call, argv: list[str]) -> int:
     if "--post" in argv:
-        code = after_bash(call) if call.tool == "Bash" and call.command.strip() else 0
+        code = after_bash(call) if call.tool in SHELL_TOOLS and call.command.strip() else 0
         if code == 0:
             tell_agent(call)
             record_review_acts(call)
@@ -190,8 +227,10 @@ def dispatch(call: Call, argv: list[str]) -> int:
         return before_file(call)
     if call.tool in PATCH_TOOLS and call.command.strip():
         return before_patch(call)
-    if call.tool == "Bash" and call.command.strip():
+    if call.tool in SHELL_TOOLS and call.command.strip():
         return before_bash(call)
+    if call.tool in UPLOAD_TOOLS or call.tool == "CodeHost":
+        return before_send(call)
     if call.tool.startswith("mcp__"):
         return before_mcp(call)
     return 0
@@ -202,10 +241,11 @@ def before_bash(call: Call) -> int:
     cfg: config_mod.Config | None = None
     try:
         cfg = config_mod.load(call.cwd)
-        decision = guard.decide(call.command, call.cwd, cfg, session=call.session)
+        decide = guard.decide_powershell if call.tool == "PowerShell" else guard.decide
+        decision = decide(call.command, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001 - the hook must never crash the session
         report_error(exc)
-        if guard.looks_gated(call.command):
+        if guard.looks_gated(call.command) or names_guarded_file(call.command):
             if config_mod.unattended_from_env():
                 output(
                     "deny",
@@ -238,6 +278,13 @@ def before_bash(call: Call) -> int:
     )
 
 
+def names_guarded_file(command: str) -> bool:
+    """A word of a command the guard could not analyse names a secret file or the guard's own
+    configuration."""
+    words = re.split(r"[\s'\";|&()<>=]+", command)
+    return any(command_mod.is_secret_file(w) or command_mod.is_guard_config(w) for w in words)
+
+
 def agent_mode(cfg: config_mod.Config | None) -> bool:
     """The mode for a command the guard could not analyse: the loaded configuration's, or the
     default (agent) when even that failed, unless the environment sets confirm (AGENT-1)."""
@@ -247,10 +294,10 @@ def agent_mode(cfg: config_mod.Config | None) -> bool:
 def before_file(call: Call) -> int:
     try:
         cfg = config_mod.load(call.cwd)
-        decision = guard.decide_file(call.tool, call.path, call.cwd, cfg)
+        decision = guard.decide_files(call.tool, call.read_paths, call.cwd, cfg)
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
-        return refuse_guarded_paths([call.path], exc)
+        return refuse_guarded_paths(call.read_paths, exc)
     if decision.permission == "allow" and not record.must_record(decision.rules):
         return 0  # file reads are not recorded; only a decision is
     return settle(call, cfg, decision, subject=call.path, kinds=["file"], ms=0.0)
@@ -271,15 +318,40 @@ def before_patch(call: Call) -> int:
     return settle(call, cfg, decision, subject=", ".join(paths), kinds=["patch"], ms=0.0)
 
 
+def before_send(call: Call) -> int:
+    """A tool that sends a file out of the session (SECRET-3), or CodeHost, which posts to the
+    forge (ASK-3, ATTR-1). When the check fails, a post and a secret file are refused."""
+    try:
+        cfg = config_mod.load(call.cwd)
+        if call.tool == "CodeHost":
+            decision = guard.decide_code_host(call.tool, call.input, cfg)
+        else:
+            decision = guard.decide_upload(call.tool, call.upload_paths, call.cwd, cfg)
+    except Exception as exc:  # noqa: BLE001
+        report_error(exc)
+        if call.tool == "CodeHost":
+            return block(
+                f"agentic-sdlc could not check {call.tool} ({exc!r}), so the post is refused. Do "
+                "not retry it: list it as a held call"
+            )
+        return refuse_guarded_paths(call.upload_paths, exc)
+    if not decision.rules:
+        return 0
+    subject = call.tool + " " + json.dumps(call.input, sort_keys=True, ensure_ascii=False)
+    return settle(call, cfg, decision, subject=subject, kinds=["send"], ms=0.0)
+
+
 def before_mcp(call: Call) -> int:
     """An MCP tool call: a forge write asks (ASK-3) and its text is scanned (ATTR-1). When the
     check fails, a forge tool that may write is refused and every other MCP tool passes."""
+    cfg = None
     try:
         cfg = config_mod.load(call.cwd)
         decision = guard.decide_mcp(call.tool, call.input, call.cwd, cfg, session=call.session)
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
-        parsed = command_mod.parse_mcp(call.tool, call.input)
+        servers = cfg.mcp_forge_servers if cfg is not None else []
+        parsed = command_mod.parse_mcp(call.tool, call.input, servers)
         if parsed is not None and parsed.forge and (parsed.write or parsed.unrecognized):
             return block(
                 f"agentic-sdlc could not check {call.tool} ({exc!r}), so its refusal rules never "
@@ -317,22 +389,25 @@ def settle(
     permission mode can take it: nothing for allow or shadow, a blocking error where no prompt
     is possible, the JSON decision otherwise."""
     if cfg.recording or record.must_record(decision.rules):
-        record.append(
-            cfg,
-            call.cwd,
-            record.entry(
-                event="PreToolUse",
-                tool=call.tool,
-                decision=decision.permission,
-                rules=decision.rules,
-                reasons=decision.reasons,
-                mode=call.mode,
-                command=subject,
-                kinds=kinds,
-                ms=ms,
-                shadow=cfg.shadow,
-            ),
-        )
+        try:
+            record.append(
+                cfg,
+                call.cwd,
+                record.entry(
+                    event="PreToolUse",
+                    tool=call.tool,
+                    decision=decision.permission,
+                    rules=decision.rules,
+                    reasons=decision.reasons,
+                    mode=call.mode,
+                    command=subject,
+                    kinds=kinds,
+                    ms=ms,
+                    shadow=cfg.shadow,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - the decision stands without its record
+            report_error(exc)
     if cfg.shadow:
         return 0
     if decision.permission == "allow":
@@ -397,7 +472,7 @@ def record_review_acts(call: Call) -> None:
             return
         output_text = json.dumps(call.event.get("tool_response"), ensure_ascii=False)
         acts: list[tuple[str, int | None, str]] = []
-        if call.tool == "Bash" and call.command.strip():
+        if call.tool in SHELL_TOOLS and call.command.strip():
             for facts in command_mod.parse(call.command, call.cwd).commands:
                 if facts.pr_act not in ("open", "review"):
                     continue
@@ -421,7 +496,8 @@ def record_review_acts(call: Call) -> None:
 
 
 def after_bash(call: Call) -> int:
-    """PostToolUse: if the command committed, check the message that landed at HEAD."""
+    """PostToolUse: if the command committed, check the message and the added lines that
+    landed at HEAD. A file the command wrote itself did not exist when the call was decided."""
     try:
         cfg = config_mod.load(call.cwd)
         parsed = command_mod.parse(call.command, call.cwd)
@@ -444,21 +520,27 @@ def after_bash(call: Call) -> int:
             if age is None or age > RECENT_COMMIT_SECONDS:
                 return 0  # the commit did not land, or HEAD is an older commit
         findings = text.attribution_findings(guard.head_message(where), cfg)
+        landed = guard.head_sha(where)
+        secrets = [
+            line
+            for line in guard.commit_findings(where, [landed] if landed else [], cfg)
+            if line.startswith("SECRET-1")
+        ]
     except Exception as exc:  # noqa: BLE001
         report_error(exc)
         return 0
-    if not findings:
+    if not findings and not secrets:
         return 0
-    described = "; ".join(f.describe() for f in findings[:3])
+    described = "; ".join([f.describe() for f in findings[:3]] + secrets[:3])
     if cfg.recording:
         record.append(
             cfg,
             call.cwd,
             record.entry(
                 event="PostToolUse",
-                tool="Bash",
+                tool=call.tool,
                 decision="deny",
-                rules=sorted({f.rule for f in findings}),
+                rules=sorted({f.rule for f in findings} | ({"SECRET-1"} if secrets else set())),
                 reasons=[described],
                 mode=call.mode,
                 command=call.command,
@@ -469,9 +551,14 @@ def after_bash(call: Call) -> int:
         )
     if cfg.shadow:
         return 0
+    carries = " and ".join(
+        what
+        for what, found in (("tool attribution", findings), ("a key-shaped literal", secrets))
+        if found
+    )
     return block(
-        f"agentic-sdlc: the commit that just landed carries tool attribution ({described}); "
-        "amend it without the trailer or footer (git commit --amend) before anything is pushed"
+        f"agentic-sdlc: the commit that just landed carries {carries} ({described}); amend it "
+        "without them (git commit --amend) before anything is pushed"
     )
 
 

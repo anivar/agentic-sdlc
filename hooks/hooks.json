@@ -1,9 +1,9 @@
 {
-  "description": "Guards git and forge commands run through the shell tool and forge writes made through MCP tools (refuses tool attribution, bulk staging, hook-bypass flags, force-pushes to protected branches and staged secrets), decides or refuses every commit, push and post, refuses, in agent mode, a secret read or print, a change to the guard's own configuration through any tool or the shell, and a database write that reaches production, and checks the commit that just landed. One string command per hook, so Claude Code and Codex run it the same way. Rules and their ids live in rules/registry.json.",
+  "description": "Guards git and forge commands run through the shell tools, the commands a skill runs while it loads, and forge writes made through MCP tools (refuses tool attribution, bulk staging, hook-bypass flags, force-pushes to protected branches and staged secrets), decides or refuses every commit, push and post, refuses, in agent mode, a secret read, print or upload, a change to the guard's own configuration through any tool or the shell, and a database write that reaches production, and checks the commit that just landed. One string command per hook, so Claude Code and Codex run it the same way. Rules and their ids live in rules/registry.json.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -15,13 +15,25 @@
         ]
       },
       {
-        "matcher": "Read|Grep|Edit|Write|MultiEdit|NotebookEdit|apply_patch",
+        "matcher": "Read|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
             "timeout": 10,
             "statusMessage": "agentic-sdlc: checking the file against the registry"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
+            "timeout": 10,
+            "onFailure": "block",
+            "statusMessage": "agentic-sdlc: checking the edit against the registry"
           }
         ]
       },
@@ -30,20 +42,47 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
             "timeout": 10,
+            "onFailure": "block",
             "statusMessage": "agentic-sdlc: checking the forge tool against the registry"
+          }
+        ]
+      },
+      {
+        "matcher": "Artifact|SendUserFile|Projects|CodeHost",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\"",
+            "timeout": 10,
+            "onFailure": "block",
+            "statusMessage": "agentic-sdlc: checking what leaves the session"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "timeout": 30,
+            "onFailure": "block",
+            "statusMessage": "agentic-sdlc: checking the skill's command against the registry"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
             "timeout": 10,
             "statusMessage": "agentic-sdlc: checking what the command left behind"
           }
@@ -54,7 +93,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/src/agentic_sdlc/hook.py\" --post",
             "timeout": 10,
             "statusMessage": "agentic-sdlc: noting what the record kept"
           }

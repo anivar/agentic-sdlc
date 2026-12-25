@@ -34,9 +34,9 @@ def test_other_tools_get_no_decision(repo: Path):
     assert code == 0 and out == ""
 
 
-def test_malformed_input_gets_no_decision():
-    code, out, _ = run_hook(None, raw="{not json")
-    assert code == 0 and out == ""
+def test_malformed_input_is_refused():
+    code, out, err = run_hook(None, raw="{not json")
+    assert code == 2 and out == "" and "could not read the hook event" in err
 
 
 def test_plain_command_gets_no_decision(repo: Path):
