@@ -5,7 +5,10 @@
 #       uses: anivar/agentic-sdlc/.github/workflows/conventions.yml@v2.1.0
 #       with:
 #         strict: true          # refuse any vendor mention, not only attribution (ATTR-2)
-#         ref: v2.1.0           # the agentic-sdlc ref whose checks run; pin it with the uses line
+#         ref: v2.1.0           # the agentic-sdlc ref whose checks run; needed up to v2.1.0
+#
+# After v2.1.0 the checks come from the same commit as this file unless `ref` names another, so
+# pinning the uses line, best by commit sha, pins both.
 #
 # It sees the pull request title, body and branch commits. It does not see a merge body
 # typed at squash-merge time; the Claude Code hook covers that side.
@@ -27,9 +30,9 @@ on:
         type: boolean
         default: true
       ref:
-        description: The anivar/agentic-sdlc ref whose checks run
+        description: The agentic-sdlc ref whose checks run; empty means the commit of this workflow file
         type: string
-        default: main
+        default: ""
       voice-paths:
         description: Files or directories to run lint-voice over (VOICE-3 to VOICE-8); empty skips the lint
         type: string
@@ -45,35 +48,35 @@ jobs:
   change-text:
     name: change-text
     runs-on: ubuntu-latest
-    env:
-      # When called from another repository the checks come from a second checkout; on this
-      # repository's own pull requests they are already in the first one.
-      TOOL: ${{ inputs.ref != '' && '.agentic-sdlc-tool' || '.' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # When called from another repository the checks come from a second checkout; on this
+      # repository's own pull requests they are already in the first one.
       - name: Fetch the checks
-        if: ${{ inputs.ref != '' }}
+        if: ${{ inputs.ref != '' || job.workflow_repository != github.repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: anivar/agentic-sdlc
-          ref: ${{ inputs.ref }}
+          repository: ${{ job.workflow_repository || 'anivar/agentic-sdlc' }}
+          ref: ${{ inputs.ref || job.workflow_sha }}
           path: .agentic-sdlc-tool
           persist-credentials: false
       - name: Scan title, body and commits
         env:
+          TOOL: ${{ (inputs.ref != '' || job.workflow_repository != github.repository) && '.agentic-sdlc-tool' || '.' }}
           GH_TOKEN: ${{ github.token }}
           STRICT: ${{ inputs.strict && '--strict' || '' }}
           SIGNOFF: ${{ inputs.require-signoff && '--require-signoff' || '' }}
         run: |
-          python3 "$TOOL/src/agentic_sdlc/cli.py" check-pr --event "$GITHUB_EVENT_PATH" $STRICT $SIGNOFF
+          python3 -I "$TOOL/src/agentic_sdlc/cli.py" check-pr --event "$GITHUB_EVENT_PATH" $STRICT $SIGNOFF
       - name: Lint the prose the caller named
         if: ${{ inputs.voice-paths != '' }}
         env:
+          TOOL: ${{ (inputs.ref != '' || job.workflow_repository != github.repository) && '.agentic-sdlc-tool' || '.' }}
           VOICE_PATHS: ${{ inputs.voice-paths }}
         run: |
-          python3 "$TOOL/src/agentic_sdlc/cli.py" lint-voice $VOICE_PATHS --fail-on fail
+          python3 -I "$TOOL/src/agentic_sdlc/cli.py" lint-voice $VOICE_PATHS --fail-on fail
 
   secrets:
     name: secrets
@@ -87,7 +90,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: trufflesecurity/trufflehog@e76dff8a7e57d6df0c60ad8cbf5d5cba505a8fc9 # v3.99.2
+      - uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
-          version: 3.99.2
+          # The scanner is this image, not the action above; before 3.101.0 a live GitHub App token
+          # passed as unverifiable. Raise it together with the action.
+          version: 3.101.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
           extra_args: --results=verified,unknown

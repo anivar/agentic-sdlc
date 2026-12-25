@@ -23,8 +23,9 @@ changelog entry for the release names the decision record under `docs/adr/` that
 Open an issue with the rule proposal template (`.github/ISSUE_TEMPLATE/rule_proposal.md`):
 the statement with its RFC 2119 word, the mechanism and decision, the owner skill, and the
 evidence. A rule only a skill carries is text an agent follows; the template asks for that to
-be said. Rule changes land as pull requests, and the registry, the decision code and the
-workflows require the maintainer's review (`.github/CODEOWNERS`).
+be said. Rule changes land as pull requests, and `.github/CODEOWNERS` requests the maintainer's
+review for the registry, the decision code and the workflows. The ruleset does not require that
+review, because the one maintainer cannot approve their own pull request; it requires the checks.
 
 ## Security
 

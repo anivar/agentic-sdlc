@@ -18,7 +18,7 @@ test:
 
 # The hook must run on a stock macOS interpreter too.
 test-stock:
-    uv run --python /usr/bin/python3 --no-project --with pytest pytest
+    uv run --python /usr/bin/python3 --no-project --with pytest==8.4.2 pytest
 
 validate:
     uv run agentic-sdlc validate

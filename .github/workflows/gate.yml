@@ -20,8 +20,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.12"
+          require-checksums: true
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --group dev
       - run: uv run ruff check .
@@ -41,9 +43,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          require-checksums: true
       - run: /usr/bin/python3 --version
-      - run: uv run --python /usr/bin/python3 --no-project --with pytest pytest
+      - run: uv run --python /usr/bin/python3 --no-project --with pytest==8.4.2 pytest
 
   plugin:
     name: plugin
@@ -52,18 +57,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Validate the plugin and every skill in strict mode
         run: |
-          npm install -g @anthropic-ai/claude-code@2.1.296
+          npm install -g @anthropic-ai/claude-code@2.1.352
           claude plugin validate --strict .
       - name: Install every skill with the skills CLI into a throwaway home
         run: |
           export HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
-          npx -y skills@1.7.2 add ./ --skill '*' -a claude-code -g -y
+          npx -y skills@1.11.0 add ./ --skill '*' -a claude-code -g -y
           for dir in skills/*/; do
             name="$(basename "$dir")"
             test -f "$HOME/.claude/skills/$name/SKILL.md" || { echo "missing $name"; exit 1; }
@@ -76,12 +81,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Load the plugin into Codex and check that it sees every skill
         run: |
-          npm install -g @openai/codex@0.172.0
+          npm install -g @openai/codex@0.180.0
           # Outside the workspace: Codex copies the marketplace source into its home.
           export CODEX_HOME="$HOME/.cache/agentic-sdlc/codex-home"
           mkdir -p "$CODEX_HOME"
@@ -92,8 +97,20 @@ jobs:
             name="$(basename "$dir")"
             grep -q "agentic-sdlc:$name" "$CODEX_HOME/prompt.json" || { echo "codex does not load $name"; exit 1; }
           done
+      - name: Codex accepts the command line agentic-sdlc run starts it with
+        # The model provider is a closed local port, so a good command line fails to connect or
+        # times out; Codex exits 2 only when it refuses the options.
+        run: |
+          export CODEX_HOME="$RUNNER_TEMP/codex-argv"
+          mkdir -p "$CODEX_HOME"
+          printf '%s\n' 'model = "none"' 'model_provider = "offline"' '[model_providers.offline]' \
+            'name = "offline"' 'base_url = "http://127.0.0.1:9/v1"' 'wire_api = "responses"' > "$CODEX_HOME/config.toml"
+          python3 -c 'import shlex, sys; sys.path.insert(0, "src"); from agentic_sdlc import runs; print(shlex.join(runs.agent_command("codex", "say hi", 1)))' > "$RUNNER_TEMP/argv.sh"
+          status=0
+          timeout 20 sh "$RUNNER_TEMP/argv.sh" < /dev/null || status=$?
+          test "$status" -ne 2
       - name: Codex loads the exported rules and forbids a force push to main
         run: |
-          python3 src/agentic_sdlc/cli.py export --target codex > "$RUNNER_TEMP/agentic-sdlc.rules"
+          python3 -I src/agentic_sdlc/cli.py export --target codex > "$RUNNER_TEMP/agentic-sdlc.rules"
           codex execpolicy check --rules "$RUNNER_TEMP/agentic-sdlc.rules" -- git push -f origin main | grep -q '"forbidden"'
           codex execpolicy check --rules "$RUNNER_TEMP/agentic-sdlc.rules" -- git push origin feature | grep -q '"matchedRules":\[\]'
